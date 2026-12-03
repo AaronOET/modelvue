@@ -177,3 +177,45 @@ def test_theme_switch_in_every_template(tool):
     tpl = importlib.import_module(f"modelvue.{tool}").HTML_TEMPLATE
     assert 'class="theme"' in tpl and "modelvue-theme" in tpl and ":root[data-theme=dark]" in tpl
     assert "prefers-color-scheme" not in tpl          # light by default, whatever the system setting
+
+
+# --------------------------------------------------------------------------- FLOW-3D
+def test_f3dvue(f3d_sim, tmp_path, capsys):
+    from modelvue import f3dvue
+    assert detect(f3d_sim) == "f3dvue"
+    assert detect(f3d_sim.parent) == "f3dvue"
+    cfg = modelvue.load(f3d_sim.parent)
+    assert len(cfg["sims"]) == 1                          # prepin.tmp is skipped
+    s = cfg["sims"][0]
+    assert s["title"] == "TINY WEIR" and s["notes"] == "A test simulation."
+    m = s["meshes"][0]
+    assert (m["nx"], m["ny"], m["nz"], m["cells"]) == (20, 1, 6, 120)
+    bc = {d["face"]: d for d in s["boundaries"]}
+    assert bc["Xmin"]["code"] == 5 and bc["Xmin"]["values"]["flhtbct"] == 2.0
+    assert bc["Xmin"]["report_type"] == "pressure" and bc["Xmin"]["report_details"] == {"pressure distribution": "hydrostatic"}
+    assert bc["Zmin"]["type"] == "symmetry"
+    subs = s["components"][0]["subs"]
+    assert subs[0]["kind"] == "STL" and subs[0]["stl"]["triangles"] == 2 and subs[0]["stl"]["bbox"][1] == 6
+    assert subs[1]["kind"] == "box" and subs[1]["box"][5] == 0.2
+    r = s["fluid_init"]["regions"][0]
+    assert r["name"] == "Upstream" and r["bounds"] == {"fxh": 4, "fzh": 2} and r["box_only"]
+    assert s["physics"]["Turbulence model"] == "RNG k-epsilon"
+    assert s["tables"][0]["points"] == 2
+    run = s["run"]
+    assert run["status"] == "finished" and run["end_cycle"] == 1000 and run["elapsed_s"] == 48
+    assert [x["volume"] for x in run["progress"]["rows"]] == [12.0, 12.5, 12.4]
+    assert run["max_volume_error_pct"] == 0.0312
+    modelvue.show(cfg, full=True)
+    assert "Tiny_Weir" in capsys.readouterr().out
+    html = modelvue.report(cfg, tmp_path / "f3d.html").read_text(encoding="utf-8")
+    assert "FLOW-3D" in html and 'class="sol"' in html and "Upstream" in html
+    json.dumps(f3dvue.strip_private(cfg), default=str)
+
+
+def test_f3d_namelist_parser():
+    from modelvue.f3dvue import parse_namelists
+    head, groups, tail = parse_namelists("T\n &a\n  x=1, s='a=b, c', v(2, 3)=1.5d0,\n  r=3*0.5, flag=.true.,\n /\n#rest\n")
+    a = groups[0]
+    assert head == "T" and tail == "#rest"
+    assert a.get("x") == 1 and a.get("s") == "a=b, c" and a.at("v", 2, 3) == 1.5
+    assert a.get("r") == [0.5, 0.5, 0.5] and a.get("flag") is True

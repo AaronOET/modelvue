@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modelvue"
-version = "0.2.1"
+version = "0.3.0"
 authors = [
     { name = "aaronchh", email = "aaronhsu219@gmail.com" },
 ]
-description = "Show the configuration of hydraulic and hydrological models (Delft3D FM, EPANET, SWMM, MODFLOW, XBeach, HEC-RAS, HEC-HMS)"
+description = "Show the configuration of hydraulic and hydrological models (Delft3D FM, EPANET, SWMM, MODFLOW, XBeach, HEC-RAS, HEC-HMS, FLOW-3D)"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
-# dfmvue, dfmvue23, epanetvue, swmmvue, xbvue, rasvue and hmsvue need only the standard library
+# dfmvue, dfmvue23, epanetvue, swmmvue, xbvue, rasvue, hmsvue and f3dvue need only the standard library
 dependencies = []
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -44,6 +44,7 @@ flovue = "modelvue.flovue:main"
 xbvue = "modelvue.xbvue:main"
 rasvue = "modelvue.rasvue:main"
 hmsvue = "modelvue.hmsvue:main"
+f3dvue = "modelvue.f3dvue:main"
 
 [tool.pytest.ini_options]
 testpaths = ["modelvue/tests"]

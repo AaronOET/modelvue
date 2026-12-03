@@ -205,3 +205,95 @@ def hms_project(tmp_path):
         '<StatisticMeasure type="Outflow Maximum Time" value="01Jan2024, 06:00" />'
         '</Statistics></BasinElement></RunResults>')
     return d / "tiny.hms"
+
+
+# --------------------------------------------------------------------------- FLOW-3D
+F3D_PREPIN = """TINY WEIR
+
+A test simulation.
+
+ &xput
+    remark='!! Remarks beginning with "!! " are added by FLOW-3D.',
+    twfin=10, itb=1, ifvisc=1, ifvis=4, gz=-9.81, pltfrc=0.1, pltafrc=0.01,
+ /
+ &props
+    units='si', lunits='m', timunits='s', fluid1='Water at 20 C', rhof=998.2, mu1=0.001,
+ /
+ &BCDATA
+    ibct(1)=5, flhtbct(1, 1)=2.0,
+    ibct(2)=5, flhtbct(1, 2)=1.0,
+    ibct(6)=5, fbct(1, 6)=0,
+    timbct(1)=0,
+ /
+ &MESH
+    MeshName='Mesh block 1', size=0.5,
+    px(1)=0, px(2)=10, nycelt=1, py(1)=0, py(2)=1, pz(1)=0, pz(2)=3,
+ /
+ &obs
+    nobs=1, obsid(1)='Weir',
+    iob(1)=1, subcmpid(1)='crest', fstl(1)='weir.stl',
+    iob(2)=1, subcmpid(2)='Box 1', xl(2)=0, xh(2)=10, yl(2)=0, yh(2)=1, zl(2)=-1, zh(2)=0.2,
+    rough(1)=0.003,
+ /
+ &fl
+    nfls=1, fluidRegionName(1)='Upstream', freg(1)=1.0, fxh(1)=4, fzh(1)=2, flht=1.0,
+ /
+ &bf
+    nbafs=0,
+ /
+ &grafic
+    anmtyp(1)='f', anmtyp(2)='vel',
+ /
+ &DETAILS
+    f3d_product_name='FLOW-3D HYDRO', f3d_version_number='25.1.0',
+ /
+#start tables:
+#rhof(1)
+0	999.9
+20	998.2
+#end rhof(1)
+"""
+
+F3D_HD3MSG = """ header
+   sim_time       cycle     delt   dt_stbl/code    iter  res/epsi     volume      %loss     frac      el_time  %PE   clk_time  est_rem_time
+ 0.00000E+00          0   6.00E-02  1.28E-01/fs       5  4.96E-04   1.2000E+01  +0.00E+00  0.400      00:00:02   07  19:54:44           ...
+ 5.00000E+00        500   6.81E-03  6.81E-03/cx       1  2.71E-01   1.2500E+01  +3.12E-02  0.420      00:00:26   33  19:55:08      00:00:10
+ 1.00010E+01       1000   6.52E-03  6.52E-03/cz       1  2.61E-01   1.2400E+01  -2.44E-02  0.410      00:00:48   32  19:59:30      00:00:00
+
+           end of calculation at   t =    1.00010E+01,      cycle =       1000
+            normal completion: finish time exceeded
+
+           elapsed time =    4.80000E+01 seconds, or
+               cpu time =    1.20000E+02 seconds
+"""
+
+
+def _stl(path: Path):
+    import struct
+    tris = [((0, 0, 0), (4, 0, 0), (4, 0, 1.5)), ((4, 0, 1.5), (6, 1, 0), (4, 1, 0))]
+    data = b"binary stl".ljust(80, b" ") + struct.pack("<I", len(tris))
+    for t in tris:
+        data += struct.pack("<12fH", 0, 0, 0, *[c for v in t for c in v], 0)
+    path.write_bytes(data)
+
+
+@pytest.fixture
+def f3d_sim(tmp_path):
+    d = tmp_path / "Tiny_Weir"
+    d.mkdir()
+    (d / "prepin.Tiny_Weir").write_text(F3D_PREPIN, encoding="utf-8")
+    (d / "prepin.tmp").write_text("not an input file")
+    _stl(d / "weir.stl")
+    (d / "hd3msg.Tiny_Weir").write_text(F3D_HD3MSG)
+    (d / "report.Tiny_Weir").write_text(
+        "     Simulated application : hydraulics\n   mesh block   1 summary:\n"
+        "     x direction: # of real cells =  20\n       smallest cell      =  5.0000E-01\n       largest cell       =  5.0000E-01\n"
+        "     y direction: # of real cells =    1\n       smallest cell      =  1.0000E+00\n       largest cell       =  1.0000E+00\n"
+        "     z direction: # of real cells =    6\n       smallest cell      =  5.0000E-01\n       largest cell       =  5.0000E-01\n\n"
+        "     ************************\n     cell summary:\n\n          total number of cells (active and passive)             =    300\n\n"
+        " ***************************************************\n ** summary of mesh boundaries for mesh block   1 **\n"
+        " ***************************************************\n\n              Xmin: type pressure       \n"
+        "                        pressure distribution:  hydrostatic               \n              Ymin: symmetry plane      \n\n"
+        "     number of open regions in mesh is =      1\n\n\n"
+        "     end of calculation at   t =    1.00010E+01,     cycle =       1000\n      normal completion: finish time exceeded\n")
+    return d / "prepin.Tiny_Weir"

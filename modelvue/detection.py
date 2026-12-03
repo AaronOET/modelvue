@@ -15,6 +15,7 @@ ENGINES = {
     "xbvue": "XBeach model or case set (params.txt, .config)",
     "rasvue": "HEC-RAS project (.prj, plus .g/.f/.u/.p files)",
     "hmsvue": "HEC-HMS project (.hms, plus .basin/.met/.control/.run files)",
+    "f3dvue": "FLOW-3D simulation (prepin.<name>, .Flow3dProj)",
 }
 
 EPANET_OUT_MAGIC = 516114521
@@ -93,6 +94,10 @@ def _is_ras_prj(p: Path) -> bool:
 
 def _file_kind(p: Path) -> str | None:
     name, suf = p.name.lower(), p.suffix.lower()
+    if name.startswith("prepin.") and suf != ".tmp":
+        return "f3dvue"
+    if suf == ".flow3dproj":
+        return "f3dvue"
     if suf == ".prj":
         return "rasvue" if _is_ras_prj(p) else None
     if suf == ".rasmap":

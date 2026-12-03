@@ -130,6 +130,24 @@ TOOL_DESCRIPTIONS = {
             hmsvue castro.hms --all            # every element parameter
             hmsvue castro.hms --html
     """,
+    'f3dvue': """
+        Show the configuration of a FLOW-3D simulation.
+
+        Reads the solver input (prepin.<name>): physics, fluids, mesh blocks,
+        mesh boundary conditions, geometry components (STL files are read and
+        drawn in a side view of the domain), fluid regions, baffles and output
+        requests. For a simulation that has run, also the report, the
+        short-print history (time step, fluid volume, volume error), solver
+        timing and options, and the catalogue of the flsgrf result file
+        (the binary results are not read). Standard library only.
+
+        Examples:
+            f3dvue prepin.Ogee_Weir_001
+            f3dvue simulation_folder           # every prepin.* below
+            f3dvue workspace --sim Ogee_Weir_001
+            f3dvue prepin.Ogee_Weir_001 --all  # every namelist parameter
+            f3dvue prepin.Ogee_Weir_001 --html
+    """,
 }
 
 GENERAL = """

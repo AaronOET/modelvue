@@ -24,6 +24,7 @@ library (classic NetCDF-3 files are read by a built-in reader); numpy makes them
 - **xbvue**: Configuration of an XBeach model or OET `.config` case set
 - **rasvue**: Configuration of a HEC-RAS project: geometry (1D and 2D), steady / unsteady flow, plans, run messages
 - **hmsvue**: Configuration of a HEC-HMS project: basin and meteorologic models, controls, runs and their results
+- **f3dvue**: Configuration of a FLOW-3D simulation: physics, mesh, boundaries, geometry (STL), initial fluid, run history
 - **modelvue**: Detect the model type of a file or folder and run the matching tool
 
 Every tool prints to the terminal by default. `--html [FILE]` writes an HTML report instead
@@ -176,6 +177,30 @@ hmsvue castro.hms
 hmsvue samples                         # every .hms below
 hmsvue castro.hms --all                # every element parameter
 hmsvue castro.hms --html
+```
+
+### f3dvue
+
+FLOW-3D simulation: the solver input `prepin.<name>` (Fortran namelists) - title and
+notes, physics (gravity, viscosity, turbulence model), fluid properties and property
+tables, mesh blocks, mesh boundary conditions, geometry components (STL files are read
+for their triangle count and extent; boxes), fluid regions and the initial fluid
+elevation, baffles / flux planes, output requests and numerical options. The report
+draws a side view of the domain with the mesh, the geometry outline, the initial water
+and the boundary fluid elevations.
+
+When the simulation has run it also reads `report.<name>` (cell summary, boundaries,
+completion), `hd3msg.<name>` or `<name>.simHist` (time step, fluid volume and volume
+error per short print, plotted), `hd3out.<name>` (solver timing), `hd3opt.<name>`
+(solver options in effect) and `g_flsgrf*.<name>` (output times and the variables in
+the result file). The binary `flsgrf` result file itself is not read.
+
+```bash
+f3dvue prepin.Ogee_Weir_001
+f3dvue Ogee_Weir_001                   # a simulation folder, or a workspace with several
+f3dvue workspace --sim Ogee_Weir_001
+f3dvue prepin.Ogee_Weir_001 --all      # every namelist parameter and short print
+f3dvue prepin.Ogee_Weir_001 --html
 ```
 
 ## Python API

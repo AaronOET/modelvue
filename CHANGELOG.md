@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.3.0] - 2026-12-03
+
+### Added
+
+- `f3dvue`: configuration of a FLOW-3D simulation - the `prepin.<name>` namelists
+  (physics, fluids, mesh blocks, mesh boundary conditions, geometry components with
+  STL extent, fluid regions, baffles, output and numerical options), a side view of
+  the domain in the HTML report, and for a run simulation the report, short-print
+  history (time step, fluid volume, volume error), solver timing and options and the
+  catalogue of the `flsgrf` result file. Standard library only
+- `modelvue` detects FLOW-3D simulations (`prepin.<name>`, `.Flow3dProj`)
+
+---
+
 ## [0.2.1] - 2026-11-26
 
 ### Added
