@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ofvue`: configuration of an OpenFOAM case, with the distribution it was made with
+  (OpenFOAM.org or OpenFOAM.com), its version and the evidence; controlDict, physical
+  properties, schemes and solvers, mesh (polyMesh, blockMesh with a drawing,
+  PDRblockMesh, snappyHexMesh), initial and boundary conditions, written times with
+  field statistics and 2D field maps, logs (residuals, Courant number) and
+  postProcessing data. ASCII, binary and .gz files; standard library only
+- `modelvue` detects OpenFOAM cases (`system/controlDict`, `.foam`)
+
 ---
 
 ## [0.3.0] - 2026-12-03

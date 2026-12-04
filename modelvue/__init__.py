@@ -12,6 +12,7 @@ Tools (each is a module and a command of the same name):
     rasvue      HEC-RAS project (h5py optional, for HDF files)
     hmsvue      HEC-HMS project
     f3dvue      FLOW-3D simulation
+    ofvue       OpenFOAM case (OpenFOAM.org or OpenFOAM.com)
 
 Every tool module offers ``build_config(path, ...)``, ``show(cfg)`` and
 ``write_html(cfg, out)``. ``load`` / ``show`` / ``report`` below pick the tool
@@ -33,6 +34,7 @@ __all__ = [
     'rasvue',
     'hmsvue',
     'f3dvue',
+    'ofvue',
     'describe',
     'cli',
     'detect',
@@ -49,6 +51,7 @@ from . import xbvue
 from . import rasvue
 from . import hmsvue
 from . import f3dvue
+from . import ofvue
 from . import describe
 from . import cli
 from .detection import ENGINES, detect
@@ -73,7 +76,7 @@ def load(path, tool=None, **kwargs):
     """Read a model and return its configuration dict.
 
     ``tool`` is detected from ``path`` when not given. Extra keyword arguments go to
-    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue,
+    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue/ofvue,
     ``rpt=``/``out=`` for epanetvue/swmmvue, ``params_name=``/``only_case=`` for xbvue).
     """
     tool = tool or detect(path)

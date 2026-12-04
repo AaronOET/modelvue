@@ -148,6 +148,25 @@ TOOL_DESCRIPTIONS = {
             f3dvue prepin.Ogee_Weir_001 --all  # every namelist parameter
             f3dvue prepin.Ogee_Weir_001 --html
     """,
+    'ofvue': """
+        Show the configuration of an OpenFOAM case.
+
+        Tells whether the case comes from OpenFOAM.org (Foundation, v4-13)
+        or OpenFOAM.com (ESI, vYYMM) and lists the evidence. Reads
+        controlDict, fvSchemes, fvSolution, decomposeParDict, the mesh
+        dictionaries (blockMesh, PDRblockMesh, snappyHexMesh), constant/
+        properties, constant/polyMesh, the initial and boundary conditions
+        in 0/, written times (field statistics, 2D field maps), solver logs
+        (residuals, Courant number) and postProcessing data.
+        ASCII, binary and .gz files; standard library only.
+
+        Examples:
+            ofvue cavity                       # a case folder
+            ofvue cavity/cavity.foam           # any file inside the case
+            ofvue tutorials --case cavity      # one case of many below
+            ofvue cavity --all                 # every dictionary entry
+            ofvue cavity --html
+    """,
 }
 
 GENERAL = """

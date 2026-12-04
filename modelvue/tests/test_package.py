@@ -219,3 +219,65 @@ def test_f3d_namelist_parser():
     assert head == "T" and tail == "#rest"
     assert a.get("x") == 1 and a.get("s") == "a=b, c" and a.at("v", 2, 3) == 1.5
     assert a.get("r") == [0.5, 0.5, 0.5] and a.get("flag") is True
+
+
+# --------------------------------------------------------------------------- OpenFOAM
+def test_ofvue_org(of_org_case, tmp_path, capsys):
+    from modelvue import ofvue
+    assert detect(of_org_case) == "ofvue"
+    assert detect(of_org_case / "cavity.foam") == "ofvue"
+    cfg = modelvue.load(of_org_case / "cavity.foam")
+    c = cfg["cases"][0]
+    fl = c["flavour"]
+    assert fl["flavour"] == ofvue.ORG and fl["version"] == "13" and fl["confidence"] == "certain"
+    assert any("momentumTransport" in e["source"] for e in fl["evidence"])
+    assert c["summary"]["Solver"] == "incompressibleFluid"
+    assert c["physics"]["Turbulence"] == "RAS - kEpsilon"
+    m = c["mesh"]
+    assert m["nCells"] == 12 and m["format"] == "binary" and m["bbox"][1] == 1
+    assert [p["type"] for p in m["patches"]] == ["wall", "wall", "empty"]
+    assert {f["name"] for f in c["initial"]["field_info"]} == {"U", "p"}
+    assert c["warnings"] == []                                     # the ".*Wall.*" pattern covers both walls
+    latest = {f["name"]: f for f in c["latest"]["field_info"]}
+    assert latest["U"]["stats"]["max"] == 2 and latest["p"]["stats"]["min"] == -10
+    assert [r[3] for r in c["history"]["U"]] == [1, 2]
+    lg = c["logs"][0]
+    assert lg["steps"] == 2 and lg["finished"] and lg["_residuals"]["Ux"] == [(0.01, 1.0), (0.02, 0.01)]
+    assert c["postprocessing"][0]["columns"] == ["Time", "p", "Ux"]
+    geo = ofvue._cells2d(c)
+    assert len(geo["polys"]) == 12                                 # one polygon per cell from the binary mesh
+    assert any(f["name"].startswith("residuals") for f in c["functions"])
+    modelvue.show(cfg, full=True)
+    assert "OpenFOAM.org" in capsys.readouterr().out
+    html = modelvue.report(cfg, tmp_path / "of.html").read_text(encoding="utf-8")
+    assert "OpenFOAM.org" in html and 'class="cell"' in html
+    json.dumps(ofvue.strip_private(cfg), default=str)
+
+
+def test_ofvue_com(of_com_case, tmp_path):
+    from modelvue import ofvue
+    cfg = modelvue.load(of_com_case)
+    c = cfg["cases"][0]
+    fl = c["flavour"]
+    assert fl["flavour"] == ofvue.COM and fl["version"] == "v2206"
+    assert any("PDRblockMeshDict" in e["source"] for e in fl["evidence"])
+    assert c["blockmesh"]["cells"] == 400 and [p["faces"] for p in c["blockmesh"]["patches"]] == [1, 3, 2]
+    assert c["pdrblockmesh"]["cells"] == 400
+    assert c["logs"][0]["mesh_info"]["nCells"] == 400
+    assert any("polyMesh is missing" in w for w in c["warnings"])
+    html = modelvue.report(cfg, tmp_path / "com.html").read_text(encoding="utf-8")
+    assert "OpenFOAM.com" in html and "blockMeshDict" in html
+
+
+def test_of_dict_parser():
+    from modelvue.ofvue import Dim, Entry, parse_dict
+    d = parse_dict('a 1; // c\nb "x y"; /* c */ v uniform (1 0 0);\nnu 1e-5 [m^2/s];\nsub { $p; k 2; }\n#include "other"\nl (1 (2 3));\n')
+    assert d["a"] == 1 and d["b"] == "x y" and d["v"] == Entry(["uniform", [1, 0, 0]])
+    assert d["nu"] == Entry([1e-5, Dim(["m^2/s"])]) and d["sub"] == {"$p": None, "k": 2}
+    assert d["#directives"] == ['#include other'] and d["l"] == [1, [2, 3]]
+
+
+def test_of_flavour_versions():
+    from modelvue.ofvue import COM, ORG, _version_side
+    assert _version_side("v2412")[0] == COM and _version_side("2206")[0] == COM
+    assert _version_side("13")[0] == ORG and _version_side("dev")[0] == ORG and _version_side("2.3.1")[0] is None

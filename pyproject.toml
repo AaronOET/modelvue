@@ -8,11 +8,11 @@ version = "0.3.0"
 authors = [
     { name = "aaronchh", email = "aaronhsu219@gmail.com" },
 ]
-description = "Show the configuration of hydraulic and hydrological models (Delft3D FM, EPANET, SWMM, MODFLOW, XBeach, HEC-RAS, HEC-HMS, FLOW-3D)"
+description = "Show the configuration of hydraulic and hydrological models (Delft3D FM, EPANET, SWMM, MODFLOW, XBeach, HEC-RAS, HEC-HMS, FLOW-3D, OpenFOAM)"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
-# dfmvue, dfmvue23, epanetvue, swmmvue, xbvue, rasvue, hmsvue and f3dvue need only the standard library
+# dfmvue, dfmvue23, epanetvue, swmmvue, xbvue, rasvue, hmsvue, f3dvue and ofvue need only the standard library
 dependencies = []
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -45,6 +45,7 @@ xbvue = "modelvue.xbvue:main"
 rasvue = "modelvue.rasvue:main"
 hmsvue = "modelvue.hmsvue:main"
 f3dvue = "modelvue.f3dvue:main"
+ofvue = "modelvue.ofvue:main"
 
 [tool.pytest.ini_options]
 testpaths = ["modelvue/tests"]

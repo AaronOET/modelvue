@@ -16,6 +16,7 @@ ENGINES = {
     "rasvue": "HEC-RAS project (.prj, plus .g/.f/.u/.p files)",
     "hmsvue": "HEC-HMS project (.hms, plus .basin/.met/.control/.run files)",
     "f3dvue": "FLOW-3D simulation (prepin.<name>, .Flow3dProj)",
+    "ofvue": "OpenFOAM case, OpenFOAM.org or OpenFOAM.com (system/controlDict, .foam)",
 }
 
 EPANET_OUT_MAGIC = 516114521
@@ -98,6 +99,8 @@ def _file_kind(p: Path) -> str | None:
         return "f3dvue"
     if suf == ".flow3dproj":
         return "f3dvue"
+    if suf in (".foam", ".openfoam") or (name in ("controldict", "controldict.gz") and p.parent.name == "system"):
+        return "ofvue"
     if suf == ".prj":
         return "rasvue" if _is_ras_prj(p) else None
     if suf == ".rasmap":

@@ -297,3 +297,145 @@ def f3d_sim(tmp_path):
         "     number of open regions in mesh is =      1\n\n\n"
         "     end of calculation at   t =    1.00010E+01,     cycle =       1000\n      normal completion: finish time exceeded\n")
     return d / "prepin.Tiny_Weir"
+
+
+# --------------------------------------------------------------------------- OpenFOAM
+def _of_banner(org: bool) -> str:
+    if org:
+        return ("/*--------------------------------*- C++ -*----------------------------------*\\\n"
+                "  =========                 |\n  \\\\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox\n"
+                "   \\\\    /   O peration     | Website:  https://openfoam.org\n    \\\\  /    A nd           | Version:  13\n"
+                "     \\\\/     M anipulation  |\n\\*---------------------------------------------------------------------------*/\n")
+    return ("/*--------------------------------*- C++ -*----------------------------------*\\\n"
+            "| =========                 |                                                 |\n"
+            "| \\\\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |\n"
+            "|  \\\\    /   O peration     | Version:  v2206                                 |\n"
+            "|   \\\\  /    A nd           | Website:  www.openfoam.com                      |\n"
+            "\\*---------------------------------------------------------------------------*/\n")
+
+
+def _of_file(path: Path, org: bool, cls: str, obj: str, body: str, fmt="ascii", extra=""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ver = "" if org else "    version     2.0;\n"
+    head = f"{_of_banner(org)}FoamFile\n{{\n{ver}    format      {fmt};\n    class       {cls};\n{extra}    object      {obj};\n}}\n// * * //\n\n"
+    path.write_bytes(head.encode() + (body if isinstance(body, bytes) else body.encode()))
+
+
+def _of_mesh(case: Path, org: bool, nx=4, ny=3, binary=False):
+    """An nx x ny x 1 unit-square mesh with walls and an empty front/back."""
+    import struct
+    pid = lambda i, j, k: k * (nx + 1) * (ny + 1) + j * (nx + 1) + i
+    cid = lambda i, j: j * nx + i
+    pts = [(i / nx, j / ny, k * 0.1) for k in range(2) for j in range(ny + 1) for i in range(nx + 1)]
+    faces, owner, nb = [], [], []
+    for j in range(ny):
+        for i in range(nx):
+            if i < nx - 1:
+                faces.append([pid(i + 1, j, 0), pid(i + 1, j + 1, 0), pid(i + 1, j + 1, 1), pid(i + 1, j, 1)])
+                owner.append(cid(i, j)); nb.append(cid(i + 1, j))
+            if j < ny - 1:
+                faces.append([pid(i, j + 1, 0), pid(i, j + 1, 1), pid(i + 1, j + 1, 1), pid(i + 1, j + 1, 0)])
+                owner.append(cid(i, j)); nb.append(cid(i, j + 1))
+    nint = len(faces)
+    walls = []
+    for i in range(nx):
+        walls.append(([pid(i, ny, 0), pid(i, ny, 1), pid(i + 1, ny, 1), pid(i + 1, ny, 0)], cid(i, ny - 1)))
+    lid = len(walls)
+    for i in range(nx):
+        walls.append(([pid(i, 0, 0), pid(i + 1, 0, 0), pid(i + 1, 0, 1), pid(i, 0, 1)], cid(i, 0)))
+    for j in range(ny):
+        walls.append(([pid(0, j, 0), pid(0, j, 1), pid(0, j + 1, 1), pid(0, j + 1, 0)], cid(0, j)))
+        walls.append(([pid(nx, j, 0), pid(nx, j + 1, 0), pid(nx, j + 1, 1), pid(nx, j, 1)], cid(nx - 1, j)))
+    for f, c in walls:
+        faces.append(f); owner.append(c)
+    for k in (0, 1):
+        for j in range(ny):
+            for i in range(nx):
+                faces.append([pid(i, j, k), pid(i + 1, j, k), pid(i + 1, j + 1, k), pid(i, j + 1, k)]); owner.append(cid(i, j))
+    pm = case / "constant" / "polyMesh"
+    note = f'    note        "nPoints: {len(pts)} nCells: {nx * ny} nFaces: {len(faces)} nInternalFaces: {nint}";\n'
+    if binary:
+        arch = '    arch        "LSB;label=32;scalar=64";\n'
+        _of_file(pm / "points", org, "vectorField", "points", f"{len(pts)}\n(".encode()
+                 + struct.pack(f"<{3 * len(pts)}d", *[c for p in pts for c in p]) + b")\n", "binary", arch)
+        _of_file(pm / "owner", org, "labelList", "owner", f"{len(owner)}\n(".encode() + struct.pack(f"<{len(owner)}i", *owner) + b")\n",
+                 "binary", arch + note)
+        offs = [0]
+        for f in faces:
+            offs.append(offs[-1] + len(f))
+        flat = [v for f in faces for v in f]
+        _of_file(pm / "faces", org, "faceCompactList", "faces", f"{len(offs)}\n(".encode() + struct.pack(f"<{len(offs)}i", *offs)
+                 + f")\n\n{len(flat)}\n(".encode() + struct.pack(f"<{len(flat)}i", *flat) + b")\n", "binary", arch)
+    else:
+        _of_file(pm / "points", org, "vectorField", "points", f"{len(pts)}\n(\n" + "\n".join(f"({x:g} {y:g} {z:g})" for x, y, z in pts) + "\n)\n")
+        _of_file(pm / "owner", org, "labelList", "owner", f"{len(owner)}\n(\n" + "\n".join(map(str, owner)) + "\n)\n", extra=note)
+        _of_file(pm / "faces", org, "faceList", "faces", f"{len(faces)}\n(\n" + "\n".join(f"4({' '.join(map(str, f))})" for f in faces) + "\n)\n")
+    nw = len(walls)
+    _of_file(pm / "boundary", org, "polyBoundaryMesh", "boundary",
+             f"3\n(\n    movingWall\n    {{\n        type wall;\n        inGroups List<word> 1(wall);\n        nFaces {lid};\n        startFace {nint};\n    }}\n"
+             f"    fixedWalls\n    {{\n        type wall;\n        nFaces {nw - lid};\n        startFace {nint + lid};\n    }}\n"
+             f"    frontAndBack\n    {{\n        type empty;\n        nFaces {2 * nx * ny};\n        startFace {nint + nw};\n    }}\n)\n")
+    return nx * ny
+
+
+_OF_BC = ("boundaryField\n{\n    movingWall\n    {\n        type fixedValue;\n        value uniform (1 0 0);\n    }\n"
+          "    fixedWalls\n    {\n        type noSlip;\n    }\n    frontAndBack\n    {\n        type empty;\n    }\n}\n")
+
+
+@pytest.fixture
+def of_org_case(tmp_path):
+    c = tmp_path / "cavity_org"
+    _of_file(c / "system" / "controlDict", True, "dictionary", "controlDict",
+             "solver incompressibleFluid;\nstartTime 0;\nendTime 1;\ndeltaT 0.01; // step\n/* block\ncomment */\nwriteControl timeStep;\nwriteInterval 50;\n"
+             "functions\n{\n    #includeFunc residuals(p, U)\n}\n")
+    _of_file(c / "system" / "fvSchemes", True, "dictionary", "fvSchemes", "ddtSchemes { default Euler; }\ndivSchemes { default none; div(phi,U) Gauss linear; }\n")
+    _of_file(c / "system" / "fvSolution", True, "dictionary", "fvSolution",
+             'solvers\n{\n    p { solver GAMG; tolerance 1e-06; relTol 0.1; smoother GaussSeidel; }\n    pFinal { $p; relTol 0; }\n'
+             '    "(U|k).*" { solver smoothSolver; smoother GaussSeidel; tolerance 1e-05; relTol 0; }\n}\nPIMPLE\n{\n    nCorrectors 2;\n}\n')
+    _of_file(c / "constant" / "momentumTransport", True, "dictionary", "momentumTransport", "simulationType RAS;\nRAS\n{\n    model kEpsilon;\n}\n")
+    _of_file(c / "constant" / "physicalProperties", True, "dictionary", "physicalProperties", "viscosityModel constant;\nnu 1e-05 [m^2/s];\n")
+    n = _of_mesh(c, True, binary=True)
+    _of_file(c / "0" / "U", True, "volVectorField", "U", "dimensions [0 1 -1 0 0 0 0];\ninternalField uniform (0 0 0);\n" + _OF_BC)
+    _of_file(c / "0" / "p", True, "volScalarField", "p", "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform 0;\n"
+             "boundaryField\n{\n    \".*Wall.*\"\n    {\n        type zeroGradient;\n    }\n    frontAndBack\n    {\n        type empty;\n    }\n}\n")
+    for t, scale in (("0.5", 1.0), ("1", 2.0)):
+        vals = "\n".join(f"({scale * (i + 1) / n:g} 0 0)" for i in range(n))
+        _of_file(c / t / "U", True, "volVectorField", "U", f"dimensions [0 1 -1 0 0 0 0];\ninternalField nonuniform List<vector> {n}\n(\n{vals}\n)\n;\n" + _OF_BC)
+        pv = "\n".join(f"{scale * (i - 5):g}" for i in range(n))
+        _of_file(c / t / "p", True, "volScalarField", "p", f"dimensions [0 2 -2 0 0 0 0];\ninternalField nonuniform List<scalar> {n}\n(\n{pv}\n)\n;\n"
+                 "boundaryField\n{\n    \".*\"\n    {\n        type zeroGradient;\n    }\n}\n")
+    (c / "log.foamRun").write_text("Build  : 13-c7f8d3a9e1b2\nExec   : foamRun\n\nTime = 0.01s\n\nCourant Number mean: 0.1 max: 0.5\n"
+                                   "smoothSolver:  Solving for Ux, Initial residual = 1, Final residual = 1e-06, No Iterations 3\n"
+                                   "GAMG:  Solving for p, Initial residual = 0.5, Final residual = 1e-07, No Iterations 4\n"
+                                   "ExecutionTime = 0.1 s  ClockTime = 0 s\n\nTime = 0.02s\n\nCourant Number mean: 0.2 max: 0.8\n"
+                                   "smoothSolver:  Solving for Ux, Initial residual = 0.01, Final residual = 1e-08, No Iterations 3\n"
+                                   "ExecutionTime = 0.2 s  ClockTime = 1 s\n\nEnd\n")
+    (c / "cavity.foam").write_text("")
+    pp = c / "postProcessing" / "residuals" / "0"
+    pp.mkdir(parents=True)
+    (pp / "residuals.dat").write_text("# Residuals\n# Time  p  Ux\n0.01 0.5 1\n0.02 0.1 0.01\n0.03 0.05 0.005\n")
+    return c
+
+
+@pytest.fixture
+def of_com_case(tmp_path):
+    c = tmp_path / "cavity_com"
+    _of_file(c / "system" / "controlDict", False, "dictionary", "controlDict",
+             "application icoFoam;\nstartTime 0;\nendTime 0.5;\ndeltaT 0.005;\nwriteControl timeStep;\nwriteInterval 20;\n")
+    _of_file(c / "system" / "fvSolution", False, "dictionary", "fvSolution", "solvers { p { solver PCG; preconditioner DIC; tolerance 1e-06; relTol 0.05; } }\n"
+                                                                             "PISO { nCorrectors 2; }\n")
+    _of_file(c / "system" / "fvSchemes", False, "dictionary", "fvSchemes", "ddtSchemes { default Euler; }\n")
+    _of_file(c / "system" / "blockMeshDict", False, "dictionary", "blockMeshDict",
+             "scale 0.1;\nvertices\n(\n    (0 0 0) (1 0 0) (1 1 0) (0 1 0)\n    (0 0 0.1) (1 0 0.1) (1 1 0.1) (0 1 0.1)\n);\n"
+             "blocks\n(\n    hex (0 1 2 3 4 5 6 7) (20 20 1) simpleGrading (1 1 1)\n);\n"
+             "boundary\n(\n    movingWall { type wall; faces ((3 7 6 2)); }\n    fixedWalls { type wall; faces ((0 4 7 3) (2 6 5 1) (1 5 4 0)); }\n"
+             "    frontAndBack { type empty; faces ((0 3 2 1) (4 5 6 7)); }\n);\n")
+    _of_file(c / "system" / "PDRblockMeshDict", False, "dictionary", "PDRblockMeshDict",
+             "scale 0.1;\nx { points (0 1); nCells (20); ratios (1); }\ny { points (0 1); nCells (20); ratios (1); }\n"
+             "z { points (0 0.1); nCells (1); ratios (1); }\nboundary\n(\n    movingWall { type wall; faces (3); }\n);\n")
+    _of_file(c / "constant" / "transportProperties", False, "dictionary", "transportProperties", "nu 0.01;\n")
+    _of_file(c / "0" / "U", False, "volVectorField", "U", "dimensions [0 1 -1 0 0 0 0];\ninternalField uniform (0 0 0);\n" + _OF_BC)
+    (c / "log.blockMesh").write_text("Build  : _76d719d1e6-20220624 OPENFOAM=2206 version=v2206\nExec   : blockMesh\n"
+                                     "Mesh Information\n----------------\n  boundingBox: (0 0 0) (0.1 0.1 0.01)\n  nPoints: 882\n  nCells: 400\n"
+                                     "  patch 0 (start: 760 size: 20) name: movingWall\nEnd\n")
+    return c

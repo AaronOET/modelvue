@@ -25,6 +25,7 @@ library (classic NetCDF-3 files are read by a built-in reader); numpy makes them
 - **rasvue**: Configuration of a HEC-RAS project: geometry (1D and 2D), steady / unsteady flow, plans, run messages
 - **hmsvue**: Configuration of a HEC-HMS project: basin and meteorologic models, controls, runs and their results
 - **f3dvue**: Configuration of a FLOW-3D simulation: physics, mesh, boundaries, geometry (STL), initial fluid, run history
+- **ofvue**: Configuration of an OpenFOAM case, telling OpenFOAM.org from OpenFOAM.com: mesh, fields and BCs, numerics, results, logs
 - **modelvue**: Detect the model type of a file or folder and run the matching tool
 
 Every tool prints to the terminal by default. `--html [FILE]` writes an HTML report instead
@@ -201,6 +202,39 @@ f3dvue Ogee_Weir_001                   # a simulation folder, or a workspace wit
 f3dvue workspace --sim Ogee_Weir_001
 f3dvue prepin.Ogee_Weir_001 --all      # every namelist parameter and short print
 f3dvue prepin.Ogee_Weir_001 --html
+```
+
+### ofvue
+
+OpenFOAM case: a folder with `system/controlDict` (or any file inside it, such as the
+empty `case.foam` ParaView opens).
+
+- **Distribution**: whether the case was made with **OpenFOAM.org** (The OpenFOAM
+  Foundation, versions 4-13 and dev) or **OpenFOAM.com** (ESI-OpenCFD, vYYMM versions such
+  as v2206), with the version and every piece of evidence: the file banners, the build
+  line of logs, `solver <module>;` in controlDict (OpenFOAM.org v11+ `foamRun`), and files
+  only one distribution uses - `momentumTransport`, `physicalProperties`,
+  `fvConstraints`, `fvModels`, `surfaceFeaturesDict` (.org) against `PDRblockMeshDict`,
+  `surfaceFeatureExtractDict`, `setExprFieldsDict` (.com).
+- **Set-up**: controlDict (time control, function objects), turbulence and physical
+  properties, fvSchemes, fvSolution (linear solvers, PISO / PIMPLE / SIMPLE, relaxation),
+  decomposeParDict, and every other dictionary in `system/` and `constant/`.
+- **Mesh**: `constant/polyMesh` (counts, patches, extent), blockMeshDict (drawn with its
+  patches), PDRblockMeshDict, snappyHexMeshDict, mesh logs.
+- **Fields**: the initial and boundary conditions in `0/` as a patch-by-field table; the
+  written times with field statistics in time, and colour maps of the latest fields for
+  2D (one-cell-thick) meshes.
+- **Runs**: logs (`log.*`, `*.log`) - residuals, Courant number, run time, errors - and
+  the data files in `postProcessing/`.
+
+ASCII, binary and gzip-compressed files are read with the standard library.
+
+```bash
+ofvue cavity
+ofvue cavity/cavity.foam
+ofvue tutorials --case cavity          # one case of many below a folder
+ofvue cavity --all                     # every dictionary entry
+ofvue cavity --html
 ```
 
 ## Python API
