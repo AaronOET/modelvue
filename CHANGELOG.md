@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [0.4.0] - 2026-12-04
+
 ### Added
 
 - `ofvue`: configuration of an OpenFOAM case, with the distribution it was made with
