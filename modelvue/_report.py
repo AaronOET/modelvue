@@ -184,8 +184,9 @@ def frame(w, h, L, R, T, B, x0, x1, y0, y1, xlabel, ylabel, xfmt=None, flip=Fals
     return X, Y, o
 
 
-def svg_lines(series, xlabel="", ylabel="", w=820, h=230, xfmt=None, step=False, ymin=None) -> str:
-    """series: [(label, colour, xs, ys)] -> line chart; ``step`` draws a stepped (bar-like) line."""
+def svg_lines(series, xlabel="", ylabel="", w=820, h=230, xfmt=None, step=False, ymin=None, legend=True) -> str:
+    """series: [(label, colour, xs, ys)] -> line chart; ``step`` draws a stepped (bar-like) line; ``legend=False`` leaves
+    the in-chart legend out (for callers that draw their own)."""
     series = [s for s in series if s[2] and s[3]]
     if not series:
         return ""
@@ -206,7 +207,7 @@ def svg_lines(series, xlabel="", ylabel="", w=820, h=230, xfmt=None, step=False,
                 P.append(f"{X(a):.1f},{Y(sy[i - 1] if sy[i - 1] is not None else b):.1f}")
             P.append(f"{X(a):.1f},{Y(b):.1f}")
         o.append(f'<polyline points="{" ".join(P)}" fill="none" stroke="{col}" stroke-width="1.8"><title>{_e(lab)}</title></polyline>')
-    if len(series) > 1 or series[0][0]:
+    if legend and (len(series) > 1 or series[0][0]):
         lx = 72
         for lab, col, _, _ in series[:8]:
             o.append(f'<rect x="{lx}" y="20" width="12" height="3" fill="{col}"/><text x="{lx + 16}" y="25">{_e(lab)}</text>')

@@ -439,3 +439,143 @@ def of_com_case(tmp_path):
                                      "Mesh Information\n----------------\n  boundingBox: (0 0 0) (0.1 0.1 0.01)\n  nPoints: 882\n  nCells: 400\n"
                                      "  patch 0 (start: 760 size: 20) name: movingWall\nEnd\n")
     return c
+
+
+def _nc3(path: Path, dims, variables, gatts=None):
+    """Minimal classic NetCDF-3 writer: dims [(name, len)], variables [(name, [dims], 'f'|'i'|'c', values, attrs)]."""
+    import struct
+
+    def name(s):
+        b = s.encode()
+        return struct.pack(">i", len(b)) + b + b"\0" * (-len(b) % 4)
+
+    def atts(d):
+        if not d:
+            return struct.pack(">ii", 0, 0)
+        out = struct.pack(">ii", 12, len(d))
+        for k, v in d.items():
+            if isinstance(v, str):
+                b = v.encode()
+                out += name(k) + struct.pack(">ii", 2, len(b)) + b + b"\0" * (-len(b) % 4)
+            else:
+                out += name(k) + struct.pack(">iid", 6, 1, float(v))
+        return out
+
+    dimidx = {d: i for i, (d, _) in enumerate(dims)}
+    head = (b"CDF\x01" + struct.pack(">i", 0) + struct.pack(">ii", 10, len(dims))
+            + b"".join(name(d) + struct.pack(">i", n) for d, n in dims) + atts(gatts))
+    data = []
+    for nm, dd, t, vals, a in variables:
+        raw = vals if t == "c" else struct.pack(f">{len(vals)}{t}", *vals)
+        data.append((nm, dd, {"c": 2, "i": 4, "f": 5}[t], raw + b"\0" * (-len(raw) % 4), a))
+
+    def varlist(begins):
+        out = struct.pack(">ii", 11, len(data))
+        for (nm, dd, code, raw, a), b in zip(data, begins):
+            out += (name(nm) + struct.pack(">i", len(dd)) + b"".join(struct.pack(">i", dimidx[d]) for d in dd) + atts(a)
+                    + struct.pack(">iii", code, len(raw), b))
+        return out
+    off = len(head) + len(varlist([0] * len(data)))
+    begins = []
+    for d in data:
+        begins.append(off)
+        off += len(d[3])
+    path.write_bytes(head + varlist(begins) + b"".join(d[3] for d in data))
+
+
+SF_INP = """mmax                 = 6
+nmax                 = 4
+dx                   = 10.0
+dy                   = 10.0
+x0                   = 1000.0
+y0                   = 2000.0
+rotation             = {rot}
+epsg                 = 32651
+tref                 = 20200101 000000
+tstart               = 20200101 000000
+tstop                = 20200101 060000
+dtmapout             = 3600
+dthisout             = 600
+alpha                = 0.5
+huthresh             = 0.01
+advection            = 1
+inputformat          = {fmt}
+outputformat         = net
+mskfile              = sfincs.msk
+{ind}depfile              = sfincs.dep
+bndfile              = sfincs.bnd
+bzsfile              = sfincs.bzs
+srcfile              = sfincs.src
+disfile              = sfincs.dis
+obsfile              = sfincs.obs
+crsfile              = sfincs.crs
+thdfile              = sfincs.thd
+weirfile             = sfincs.weir
+prcfile              = sfincs.prc
+manningfile          = missing.man
+"""
+
+
+def _sf_text_inputs(m: Path):
+    (m / "sfincs.bnd").write_text("1000.0 2005.0\n1000.0 2035.0\n")
+    (m / "sfincs.bzs").write_text("0 0.0 0.1\n10800 1.0 1.2\n21600 0.5 0.4\n")
+    (m / "sfincs.src").write_text("1055.0 2035.0\n")
+    (m / "sfincs.dis").write_text("0 5.0\n21600 10.0\n")
+    (m / "sfincs.obs").write_text('1015.0 2015.0 "gauge A"\n1045.0 2025.0 "gauge B"\n')
+    (m / "sfincs.crs").write_text("crs01\n2 2\n1030.0 2000.0\n1030.0 2040.0\n")
+    (m / "sfincs.thd").write_text("dam1\n3 2\n1010.0 2010.0\n1020.0 2010.0\n1020.0 2020.0\n")
+    (m / "sfincs.weir").write_text("weir01\n2 4\n1040.0 2000.0 1.5 0.6\n1040.0 2040.0 1.7 0.6\n")
+    (m / "sfincs.prc").write_text("0 0.0\n3600 20.0\n7200 5.0\n")
+
+
+@pytest.fixture
+def sf_model(tmp_path):
+    """SFINCS model, binary inputs, with NetCDF-3 map / his output and a log."""
+    import struct
+    m = tmp_path / "event01"
+    m.mkdir()
+    (m / "sfincs.inp").write_text(SF_INP.format(rot=0, fmt="bin", ind="indexfile            = sfincs.ind\n"))
+    mmax, nmax = 6, 4
+    active = [(n, mm) for mm in range(mmax) for n in range(nmax) if not (n == 3 and mm == 5)]   # column-major, one corner inactive
+    idx = [mm * nmax + n + 1 for n, mm in active]
+    (m / "sfincs.ind").write_bytes(struct.pack(f"<{len(idx) + 1}i", len(idx), *idx))
+    (m / "sfincs.msk").write_bytes(bytes(2 if mm == 0 else 3 if mm == mmax - 1 else 1 for n, mm in active))
+    (m / "sfincs.dep").write_bytes(struct.pack(f"<{len(idx)}f", *[float(mm) for n, mm in active]))
+    _sf_text_inputs(m)
+    zb = [float(mm) if not (n == 3 and mm == 5) else -99999.0 for n in range(nmax) for mm in range(mmax)]
+    zsmax = [max(z, 2.0) if z > -999 else -99999.0 for z in zb]
+    _nc3(m / "sfincs_map.nc", [("n", nmax), ("m", mmax), ("timemax", 1), ("time", 2), ("runtime", 1)],
+         [("time", ["time"], "f", [0.0, 3600.0], {"units": "seconds since 2020-01-01 00:00:00"}),
+          ("zb", ["n", "m"], "f", zb, {"units": "m", "long_name": "bed level", "_FillValue": -99999.0}),
+          ("zsmax", ["timemax", "n", "m"], "f", zsmax, {"units": "m", "long_name": "maximum water level", "_FillValue": -99999.0}),
+          ("status", ["runtime"], "f", [0.0], {}), ("total_runtime", ["runtime"], "f", [1.5], {})])
+    names = b"".join(s.ljust(8, b"\0") for s in (b"gauge A", b"gauge B"))
+    _nc3(m / "sfincs_his.nc", [("time", 3), ("stations", 2), ("pointnamelength", 8), ("crosssections", 1)],
+         [("time", ["time"], "f", [0.0, 600.0, 1200.0], {"units": "seconds since 2020-01-01 00:00:00"}),
+          ("station_name", ["stations", "pointnamelength"], "c", names, {}),
+          ("station_x", ["stations"], "f", [1015.0, 1045.0], {}), ("station_y", ["stations"], "f", [2015.0, 2025.0], {}),
+          ("point_zb", ["stations"], "f", [1.0, 4.0], {}),
+          ("point_zs", ["time", "stations"], "f", [1.0, 4.0, 1.5, 4.2, 2.5, 4.1], {"units": "m", "long_name": "water level"}),
+          ("crosssection_discharge", ["time", "crosssections"], "f", [0.0, -3.0, 2.0], {"units": "m3 s-1"})])
+    (m / "sfincs_log.txt").write_text(
+        "------------ Welcome to SFINCS ------------\nBuild-Revision: $Rev: v2.1.1 Dollerup Release\nBuild-Date: $Date: 2024-10-01\n"
+        "Info    : reading index file sfincs.ind\n------------------------------------------\nProcesses\n"
+        "------------------------------------------\nSubgrid topography   : no\nAdvection            : yes\nPrecipitation        : yes\n"
+        "------------------------------------------\nNumber of active z points      :    23\n---- Using 2 of 8 available threads ----\n"
+        "   0% complete,       - s remaining ...\n 100% complete,     0.0 s remaining ...\n---------- Simulation finished -----------\n"
+        " Total time                   :      1.500\n Time in momentum             :      0.900 ( 60.0%)\n Time in continuity           :      0.300 ( 20.0%)\n"
+        " Average time step (s)  :      0.500\n")
+    (m / "sfincs.log").write_text((m / "sfincs_log.txt").read_text())   # same content: shown once
+    return m
+
+
+@pytest.fixture
+def sf_asc_model(tmp_path):
+    """SFINCS model with ASCII mask / bed level, a rotated grid and no output."""
+    m = tmp_path / "asc_model"
+    m.mkdir()
+    (m / "sfincs.inp").write_text(SF_INP.format(rot=30, fmt="asc", ind=""))
+    (m / "sfincs.msk").write_text("\n".join(" ".join("0" if (n == 0 and mm == 0) else "1" for mm in range(6)) for n in range(4)) + "\n")
+    (m / "sfincs.dep").write_text("\n".join(" ".join(str(n + mm) for mm in range(6)) for n in range(4)) + "\n")
+    _sf_text_inputs(m)
+    return m

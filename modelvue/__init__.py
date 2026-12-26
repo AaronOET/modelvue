@@ -13,6 +13,7 @@ Tools (each is a module and a command of the same name):
     hmsvue      HEC-HMS project
     f3dvue      FLOW-3D simulation
     ofvue       OpenFOAM case (OpenFOAM.org or OpenFOAM.com)
+    sfvue       SFINCS model (netCDF4 for NetCDF-4 input / output)
 
 Every tool module offers ``build_config(path, ...)``, ``show(cfg)`` and
 ``write_html(cfg, out)``. ``load`` / ``show`` / ``report`` below pick the tool
@@ -22,7 +23,7 @@ from the path.
 import importlib
 from pathlib import Path
 
-__version__ = '0.4.0'
+__version__ = '0.5.0'
 
 __all__ = [
     'dfmvue',
@@ -35,6 +36,7 @@ __all__ = [
     'hmsvue',
     'f3dvue',
     'ofvue',
+    'sfvue',
     'describe',
     'cli',
     'detect',
@@ -52,6 +54,7 @@ from . import rasvue
 from . import hmsvue
 from . import f3dvue
 from . import ofvue
+from . import sfvue
 from . import describe
 from . import cli
 from .detection import ENGINES, detect
@@ -76,7 +79,7 @@ def load(path, tool=None, **kwargs):
     """Read a model and return its configuration dict.
 
     ``tool`` is detected from ``path`` when not given. Extra keyword arguments go to
-    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue/ofvue,
+    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue/ofvue/sfvue,
     ``rpt=``/``out=`` for epanetvue/swmmvue, ``params_name=``/``only_case=`` for xbvue).
     """
     tool = tool or detect(path)

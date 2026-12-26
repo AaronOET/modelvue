@@ -281,3 +281,61 @@ def test_of_flavour_versions():
     from modelvue.ofvue import COM, ORG, _version_side
     assert _version_side("v2412")[0] == COM and _version_side("2206")[0] == COM
     assert _version_side("13")[0] == ORG and _version_side("dev")[0] == ORG and _version_side("2.3.1")[0] is None
+
+
+# --------------------------------------------------------------------------- SFINCS
+def test_sfvue(sf_model, tmp_path, capsys):
+    from modelvue import sfvue
+    assert detect(sf_model) == "sfvue"
+    assert detect(sf_model / "sfincs.inp") == "sfvue"
+    cfg = modelvue.load(sf_model)
+    s = cfg["sims"][0]
+    assert s["grid"]["mmax"] == 6 and s["grid"]["bbox"] == [1000.0, 1060.0, 2000.0, 2040.0]
+    c = s["cells"]
+    assert c["active"] == 23 and c["mask"] == {"active": 16, "water level boundary": 4, "outflow boundary": 3, "inactive": 1}
+    assert c["stats"]["depfile"]["min"] == 0 and c["stats"]["depfile"]["max"] == 5
+    assert any("missing.man" in w for w in s["warnings"])
+    fo = s["forcing"]
+    assert fo["bzsfile"]["rows"] == 3 and fo["bzsfile"]["columns"] == 2 and len(fo["src"]) == 1
+    st = s["structures"]
+    assert [o["name"] for o in st["obs"]] == ["gauge A", "gauge B"]
+    assert len(st["thd"][0]["points"]) == 3 and st["weir"][0]["points"][1][2] == 1.7
+    mp = s["outputs"]["map"]
+    assert mp["read"] and mp["status"] == 0 and mp["map_stats"]["zsmax"]["max"] == 5
+    assert mp["map_stats"]["zsmax - zb"]["count"] == 8 and mp["map_stats"]["zsmax - zb"]["max"] == 2
+    hs = s["outputs"]["his"]
+    rows = sfvue._his_rows(hs)
+    assert [r[0] for r in rows] == ["gauge A", "gauge B"] and rows[0][1] == 2.5 and rows[1][1] == pytest.approx(4.2)
+    assert hs["groups"]["crosssections"]["series"]["crosssection_discharge"]["min"] == [-3.0]
+    assert len(s["logs"]) == 1 and s["logs"][0]["same_as"]                    # sfincs.log = sfincs_log.txt
+    lg = s["logs"][0]
+    assert lg["version"] == "v2.1.1 Dollerup Release" and lg["finished"] and lg["total_s"] == 1.5 and lg["threads"] == "2 of 8"
+    assert s["processes"]["Advection"] == "yes" and s["summary"]["State"] == "finished"
+    assert s["times"]["duration_s"] == 6 * 3600
+    modelvue.show(cfg, full=True)
+    out = capsys.readouterr().out
+    assert "SFINCS MODEL: event01" in out and "gauge A" in out
+    html = modelvue.report(cfg, tmp_path / "sf.html").read_text(encoding="utf-8")
+    assert "data:image/png;base64," in html and "Maximum water depth" in html and "gauge B" in html
+    json.dumps(sfvue.strip_private(cfg), default=str)
+
+
+def test_sfvue_ascii_rotated(sf_asc_model, sf_model, tmp_path):
+    from modelvue import sfvue
+    s = sfvue.build_config(str(sf_asc_model))["sims"][0]
+    assert s["cells"]["active"] == 23 and s["cells"]["stats"]["depfile"]["max"] == 8
+    assert s["grid"]["rotation"] == 30 and abs(s["grid"]["corners"][1][1] - (2000 + 60 * 0.5)) < 1e-9
+    assert s["summary"]["State"] == "not run" and s["outputs"]["map"] is None
+    assert 'rotate(-30)' in sfvue.render_html({"root": str(sf_asc_model), "name": "x", "sims": [s]})
+    both = sfvue.build_config(str(tmp_path))
+    assert sorted(x["name"] for x in both["sims"]) == ["asc_model", "event01"]
+    assert [x["name"] for x in sfvue.build_config(str(tmp_path), only="asc_model")["sims"]] == ["asc_model"]
+    sfvue.main([str(sf_asc_model), "--html", str(tmp_path / "a.html"), "--no-browser", "--json", str(tmp_path / "a.json")])
+    assert json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))["sims"][0]["grid"]["mmax"] == 6
+
+
+def test_sfincs_inp_not_swmm(sf_model, swmm_inp, epanet_inp):
+    from modelvue.sfvue import looks_sfincs
+    assert looks_sfincs(sf_model / "sfincs.inp")
+    assert not looks_sfincs(swmm_inp) and not looks_sfincs(epanet_inp)
+    assert detect(swmm_inp) == "swmmvue" and detect(epanet_inp) == "epanetvue"

@@ -167,6 +167,26 @@ TOOL_DESCRIPTIONS = {
             ofvue cavity --all                 # every dictionary entry
             ofvue cavity --html
     """,
+    'sfvue': """
+        Show the configuration of a SFINCS model.
+
+        Reads sfincs.inp (grid, times, processes, numerics, output) and the
+        files it names: active-cell index and mask, bed level and other
+        per-cell grids, water level boundaries (bnd / bzs), discharges
+        (src / dis), observation points, cross-sections, thin dams, weirs,
+        drainage structures, uniform and gridded meteo, subgrid tables.
+        Results from sfincs_map.nc (bed level, maximum depth, rainfall,
+        infiltration maps) and sfincs_his.nc (water levels, discharges);
+        the run log gives version, processes, progress and timing.
+        NetCDF-4 files need netCDF4; everything else is standard library.
+
+        Examples:
+            sfvue model                        # a folder with sfincs.inp
+            sfvue model/sfincs.inp
+            sfvue runs --sim event01           # one model of many below
+            sfvue model --all                  # every sfincs.inp key
+            sfvue model --html
+    """,
 }
 
 GENERAL = """

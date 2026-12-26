@@ -17,6 +17,7 @@ ENGINES = {
     "hmsvue": "HEC-HMS project (.hms, plus .basin/.met/.control/.run files)",
     "f3dvue": "FLOW-3D simulation (prepin.<name>, .Flow3dProj)",
     "ofvue": "OpenFOAM case, OpenFOAM.org or OpenFOAM.com (system/controlDict, .foam)",
+    "sfvue": "SFINCS model (sfincs.inp)",
 }
 
 EPANET_OUT_MAGIC = 516114521
@@ -35,6 +36,8 @@ def _inp_kind(path: Path) -> str | None:
     except OSError:
         return None
     secs = {s.upper() for s in re.findall(r"^\s*\[([A-Za-z_]+)\]", text, re.M)}
+    if not secs and _is_sfincs_inp(text):
+        return "sfvue"
     s, e = len(secs & _SWMM_SECTIONS), len(secs & _EPANET_SECTIONS)
     if s > e:
         return "swmmvue"
@@ -43,6 +46,11 @@ def _inp_kind(path: Path) -> str | None:
     if "JUNCTIONS" in secs:  # both have JUNCTIONS; SWMM junctions have an elevation + max depth, EPANET has demand
         return "epanetvue"
     return None
+
+
+def _is_sfincs_inp(text: str) -> bool:
+    keys = {k.lower() for k in re.findall(r"^\s*([A-Za-z_]\w*)\s*=", text, re.M)}
+    return ("mmax" in keys and "nmax" in keys) or "qtrfile" in keys or len(keys & {"tref", "tstart", "tstop", "dtmapout", "bzsfile", "depfile"}) >= 3
 
 
 def _out_kind(path: Path) -> str | None:

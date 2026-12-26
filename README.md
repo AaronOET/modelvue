@@ -26,6 +26,7 @@ library (classic NetCDF-3 files are read by a built-in reader); numpy makes them
 - **hmsvue**: Configuration of a HEC-HMS project: basin and meteorologic models, controls, runs and their results
 - **f3dvue**: Configuration of a FLOW-3D simulation: physics, mesh, boundaries, geometry (STL), initial fluid, run history
 - **ofvue**: Configuration of an OpenFOAM case, telling OpenFOAM.org from OpenFOAM.com: mesh, fields and BCs, numerics, results, logs
+- **sfvue**: Configuration of a SFINCS model: grid and mask, inputs and forcing, structures, map / his results, run log
 - **modelvue**: Detect the model type of a file or folder and run the matching tool
 
 Every tool prints to the terminal by default. `--html [FILE]` writes an HTML report instead
@@ -235,6 +236,36 @@ ofvue cavity/cavity.foam
 ofvue tutorials --case cavity          # one case of many below a folder
 ofvue cavity --all                     # every dictionary entry
 ofvue cavity --html
+```
+
+### sfvue
+
+SFINCS model: a folder with `sfincs.inp` (or the file itself).
+
+- **Set-up**: grid (size, origin, rotation, EPSG), times, processes, physics, numerics
+  and output settings, with a short meaning for each `sfincs.inp` key.
+- **Inputs**: the active-cell index and mask (binary or ASCII), per-cell grids (bed level,
+  Manning, infiltration files), subgrid tables, water level boundaries (`bnd` / `bzs`),
+  point discharges (`src` / `dis`), uniform meteo (`prc`, `wnd`), Delft3D meteo and
+  spiderweb files, and NetCDF forcing (e.g. `netamprfile` rainfall: grid mean and maximum
+  in time, and a map of the total).
+- **Structures**: observation points, cross-sections, thin dams, weirs, drainage structures,
+  drawn on maps of the mask and the bed level.
+- **Results**: `sfincs_map.nc` (maps of the maximum depth and water level, cumulative
+  rainfall and infiltration, time of the maximum) and `sfincs_his.nc` (water levels at
+  the observation points, discharge through the cross-sections).
+- **Run**: the log (SFINCS version, active cells, processes, progress, time per part) and
+  run scripts.
+
+SFINCS writes NetCDF-4 files; reading them needs `pip install netCDF4` (the other files
+use only the standard library).
+
+```bash
+sfvue 201707_Nesat_Haitang
+sfvue 201707_Nesat_Haitang/sfincs.inp
+sfvue runs --sim event01               # one model of many below a folder
+sfvue 201707_Nesat_Haitang --all       # every sfincs.inp key
+sfvue 201707_Nesat_Haitang --html
 ```
 
 ## Python API

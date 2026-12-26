@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.0] - 2026-12-26
+
+### Added
+
+- `sfvue`: configuration of a SFINCS model - grid, mask and per-cell inputs, times, processes, boundaries and forcing (incl. gridded NetCDF rainfall), observation points and structures, map / his results (bed level, maximum depth, rainfall maps, water levels, discharges) and the run log; HTML report with raster maps of the regular grid.
+- `svg_lines(..., legend=False)` leaves out the in-chart legend.
+
+---
+
 ## [0.4.0] - 2026-12-04
 
 ### Added
