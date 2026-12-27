@@ -235,7 +235,19 @@ figure.mesh .zoom img{position:absolute;left:0;top:0;width:100%;height:100%;max-
 .zbar span{align-self:center;min-width:42px;padding:0 4px;font:11px system-ui,sans-serif;color:#333;background:#fffd;border-radius:3px;text-align:center}
 .zhint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0008;color:#fff;font-size:15px;
   opacity:0;pointer-events:none;transition:opacity .25s;z-index:3} .zhint.on{opacity:1}
+.zmap,.zosm{position:absolute;bottom:0;z-index:2;font:11px/20px system-ui,sans-serif;color:#222;background:#fffd;padding:1px 8px;cursor:default}
+.zmap{left:0;display:flex;gap:10px;align-items:center;border-radius:0 4px 0 0} .zmap label{display:flex;gap:4px;align-items:center;cursor:pointer}
+.zmap input{margin:0} .zmap input[type=range]{width:80px} .zosm{right:0;border-radius:4px 0 0 0} .zosm a{color:#0645ad}
 """
+OSM_HTML = ('<div class="zmap zui"><label><input type="checkbox" checked>Map</label>'
+            '<label>Cells <input type="range" min="0" max="100" value="70" title="Opacity of the cells"></label></div>'
+            '<div class="zosm zui" style="display:none"><span></span><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '
+            '&copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> Data from '
+            '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>')
+# tile.openstreetmap.org refuses pages opened from disk (they send no Referer); OpenFreeMap serves the same data without that rule
+MAP_STYLE = "https://tiles.openfreemap.org/styles/bright"
+MAP_LIB = "https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"
+MAP_SRI = "sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF"
 ZOOM_JS = """<script>
 (()=>{
 const FIX=@@FIX@@, MAX=200, geo={};
@@ -251,13 +263,53 @@ const load=id=>geo[id]||(geo[id]=(async()=>{        // cells, lines and points o
   return d;})());
 const values=async(d,i)=>{if(i<0)return null;const v=d.vals[i];if(!v.a)v.a=new Uint8Array(await inflate(v.b));return v.a;};
 
+// OpenStreetMap below the cells, drawn by one hidden MapLibre map for all pictures.  d.osm holds polynomials between picture
+// pixels and Web Mercator, so that the map can be laid under the grid in the coordinates of the model.
+const MAP={on:true,cells:.7,bad:false},boxes=[];
+const poly=(c,u,v)=>{let t=0,k=0;for(let i=0;i<=3;i++)for(let j=0;i+j<=3;j++)t+=c[k++]*u**i*v**j;return t;};
+let map=null,busy=null,guard=0;const queue=[];
+const fail=()=>{MAP.bad=true;queue.length=0;busy=null;boxes.forEach(b=>b.note());};
+const library=()=>new Promise((ok,no)=>{const e=document.createElement('script');e.src='@@LIB@@';e.integrity='@@SRI@@';e.crossOrigin='anonymous';
+  e.onload=ok;e.onerror=no;document.head.append(e);});
+let start=null;const ready=()=>start||(start=library().then(()=>new Promise((ok,no)=>{
+  const at=document.createElement('div');at.style.cssText='position:fixed;left:-20000px;top:0;width:400px;height:300px';document.body.append(at);
+  map=new maplibregl.Map({container:at,style:'@@STYLE@@',interactive:false,attributionControl:false,fadeDuration:0,maxZoom:24,
+    pixelRatio:window.devicePixelRatio||1,trackResize:false});
+  map.once('load',ok);map.on('error',e=>{if(!map.isStyleLoaded())no(e.error);else console.warn('modelvue map:',e.error);});
+  map.on('render',()=>{if(busy)busy.put();});map.on('idle',()=>{if(busy)next();});})));
+const next=()=>{clearTimeout(guard);busy=queue.pop()||null;if(busy){guard=setTimeout(next,15000);busy.aim();map.triggerRepaint();}};
+const ask=job=>{for(let i=queue.length;i--;)if(queue[i].box===job.box)queue.splice(i,1);               // the newest view goes first
+  queue.push(job);ready().then(()=>{if(!busy||busy.box===job.box)next();}).catch(e=>{console.warn('modelvue map:',e);fail();});};
+// Map of one view.  aim: turn and size the hidden map to cover it; put: copy it to the picture in patches, each at its place in the model
+function mapJob(box,cv,o,W,H,s,x,y,v,pw,ph,fresh,placed){
+  const r=window.devicePixelRatio||1;
+  const world=(X,Y)=>{const a=(((X-x)/s-v.ox)/v.fit)/pw-.5,b=(((Y-y)/s-v.oy)/v.fit)/ph-.5;return[o.c[0]+o.r*poly(o.to[0],a,b),o.c[1]+o.r*poly(o.to[1],a,b)];};
+  const place=(X,Y)=>{const a=(X-o.c[0])/o.r,b=(Y-o.c[1])/o.r;
+    return[(x+s*(v.ox+v.fit*pw*(poly(o.from[0],a,b)+.5)))*r,(y+s*(v.oy+v.fit*ph*(poly(o.from[1],a,b)+.5)))*r];};
+  const c=world(W/2,H/2),e=world(W/2+1,H/2),f=world(W/2,H/2+1),ex=e[0]-c[0],ey=e[1]-c[1],fx=f[0]-c[0],fy=f[1]-c[1];
+  const th=Math.atan2(ey,ex),co=Math.cos(th),si=Math.sin(th),zoom=Math.max(0,Math.min(24,Math.log2(1/Math.sqrt(Math.abs(ex*fy-ey*fx))/512))),S=512*2**zoom;
+  let w=0,h=0;for(let i=0;i<=4;i++)for(let j=0;j<=4;j++){const q=world(W*i/4,H*j/4),a=(q[0]-c[0])*S,b=(q[1]-c[1])*S;
+    w=Math.max(w,Math.abs(a*co+b*si));h=Math.max(h,Math.abs(b*co-a*si));}
+  w=2*Math.ceil(w+2);h=2*Math.ceil(h+2);
+  return{box,aim(){const at=map.getContainer();at.style.width=w+'px';at.style.height=h+'px';map.resize();
+      map.jumpTo({center:[c[0]*360-180,Math.atan(Math.sinh(Math.PI*(1-2*c[1])))*180/Math.PI],zoom,bearing:th*180/Math.PI});},
+    put(){if(!fresh())return;const src=map.getCanvas(),kx=src.width/w,ky=src.height/h,N=8,cw=Math.max(1,Math.round(W*r)),ch=Math.max(1,Math.round(H*r));
+      cv.width=cw;cv.height=ch;const g=cv.getContext('2d');
+      const at=(i,j)=>{const a=(i/N-.5)*w,b=(j/N-.5)*h;return place(c[0]+(a*co-b*si)/S,c[1]+(a*si+b*co)/S);};
+      const dw=src.width/N,dh=src.height/N;
+      for(let i=0;i<N;i++)for(let j=0;j<N;j++){const a=at(i,j),b=at(i+1,j),d=at(i,j+1);
+        g.setTransform((b[0]-a[0])/dw,(b[1]-a[1])/dw,(d[0]-a[0])/dh,(d[1]-a[1])/dh,a[0],a[1]);
+        const mx=i<N-1?1:0,my=j<N-1?1:0;g.drawImage(src,i*dw,j*dh,dw+mx,dh+my,0,0,dw+mx,dh+my);}           // a pixel of overlap: no seams
+      placed();}};
+}
+
 const rgba=h=>(255<<24|parseInt(h.slice(5,7),16)<<16|parseInt(h.slice(3,5),16)<<8|parseInt(h.slice(1,3),16))>>>0;
 // Draw the view; a picture pixel p is shown at x + s * (ox + fit * p).  Cells are filled pixel by pixel: canvas paths
 // take minutes for 200,000 of them.
-function paint(cv,d,vals,W,H,s,x,y,v){
+function paint(cv,d,vals,W,H,s,x,y,v,see){        // see: opacity of the cells over a map, or 0 without a map
   const r=window.devicePixelRatio||1,cw=Math.max(1,Math.round(W*r)),ch=Math.max(1,Math.round(H*r));
   if(cv.width!==cw||cv.height!==ch){cv.width=cw;cv.height=ch;}
-  const c=cv.getContext('2d'),im=c.createImageData(cw,ch),px=new Uint32Array(im.data.buffer).fill(0xffffffff),line=new Uint8Array(cw*ch);
+  const c=cv.getContext('2d'),im=c.createImageData(cw,ch),px=new Uint32Array(im.data.buffer).fill(see?0:0xffffffff),line=new Uint8Array(cw*ch);
   const k=s*v.fit/FIX*r,bx=(x+s*v.ox)*r,by=(y+s*v.oy)*r,big=36*r*r;
   const P=d.pts.map(p=>{const q=new Float32Array(p.length);for(let i=0;i<p.length;i+=2){q[i]=bx+k*p[i];q[i+1]=by+k*p[i+1];}return q;});
   const mark=(ax,ay,ex,ey)=>{let t0=0,t1=1;const dx=ex-ax,dy=ey-ay;         // an outline, cut to the view
@@ -266,13 +318,13 @@ function paint(cv,d,vals,W,H,s,x,y,v){
     if(t0>t1)return;
     const m=Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))*(t1-t0)));
     for(let i=0;i<=m;i++){const t=t0+(t1-t0)*i/m;line[Math.max(0,Math.floor(ay+t*dy))*cw+Math.max(0,Math.floor(ax+t*dx))]=1;}};
-  const pal=d.rgba||(d.rgba=d.pal.map(rgba));
+  const pal=d.rgba||(d.rgba=d.pal.map(rgba)),veil=see?Math.round(255*see):255,thin=h=>(h&0xffffff|veil<<24)>>>0;
   for(const L of d.layers){if(L.s!=='faces')continue;
     const q=P[L.p],n=L.nodes,off=L.off,own=vals&&L.own,one=rgba(L.c);
     for(let f=0;f<off.length-1;f++){const a=off[f],b=off[f+1];let x0=1e30,x1=-1e30,y0=1e30,y1=-1e30;
       for(let j=a;j<b;j++){const u=q[2*n[j]],w=q[2*n[j]+1];if(u<x0)x0=u;if(u>x1)x1=u;if(w<y0)y0=w;if(w>y1)y1=w;}
       if(x1<0||y1<0||x0>cw||y0>ch)continue;
-      const col=own?pal[vals[own[f]]]:one,e=(x1-x0)*(y1-y0)>big;
+      const col=thin(own?pal[vals[own[f]]]:one),e=(x1-x0)*(y1-y0)>big;
       const top=Math.max(0,Math.ceil(y0-.5)),end=Math.min(ch,Math.ceil(y1-.5));
       for(let row=top;row<end;row++){const yc=row+.5;let l=1e30,g=-1e30;
         for(let j=a;j<b;j++){const i=2*n[j],m=2*n[j+1<b?j+1:a],ya=q[i+1],yb=q[m+1];
@@ -281,7 +333,7 @@ function paint(cv,d,vals,W,H,s,x,y,v){
         const i0=Math.max(0,Math.ceil(l-.5)),i1=Math.min(cw,Math.ceil(g-.5));
         if(i1>i0)px.fill(col,row*cw+i0,row*cw+i1);}
       if(e)for(let j=a;j<b;j++){const i=2*n[j],m=2*n[j+1<b?j+1:a];mark(q[i],q[i+1],q[m],q[m+1]);}}}
-  for(let i=0,o=im.data;i<line.length;i++)if(line[i]){o[4*i]=.35*o[4*i]+24.7;o[4*i+1]=.35*o[4*i+1]+31.9;o[4*i+2]=.35*o[4*i+2]+39;}
+  for(let i=0,o=im.data;i<line.length;i++)if(line[i]){o[4*i]=.35*o[4*i]+24.7;o[4*i+1]=.35*o[4*i+1]+31.9;o[4*i+2]=.35*o[4*i+2]+39;o[4*i+3]=.35*o[4*i+3]+165.75;}
   c.putImageData(im,0,0);
   for(const L of d.layers){if(L.s==='faces')continue;
     const q=P[L.p],n=L.nodes,off=L.off,R=(L.s==='lines'?1.5:3)*r;let t=new Path2D(),m=0;
@@ -297,20 +349,28 @@ function paint(cv,d,vals,W,H,s,x,y,v){
 }
 
 document.querySelectorAll('.zoom').forEach(box=>{
-  const img=box.querySelector('img'),cv=box.querySelector('canvas'),lab=box.querySelector('.zbar span'),hint=box.querySelector('.zhint');
+  const img=box.querySelector('img'),cv=box.querySelector('canvas.cells'),mv=box.querySelector('canvas.map'),lab=box.querySelector('.zbar span'),hint=box.querySelector('.zhint');
   const pw=+img.getAttribute('width'),ph=+img.getAttribute('height');
-  let s=1,x=0,y=0,drag=null,timer,later,d=null,vals=null,done=null;const pts=new Map();
+  let s=1,x=0,y=0,drag=null,timer,later,d=null,vals=null,done=null,shown=null;const pts=new Map();
   const view=()=>{const W=box.clientWidth,H=box.clientHeight,fit=Math.min(W/pw,H/ph);return{W,H,fit,ox:(W-pw*fit)/2,oy:(H-ph*fit)/2};};
-  const draw=()=>{const v=view();if(!d||!v.W)return;
-    if(s*v.fit*(window.devicePixelRatio||1)<1.05){done=null;cv.style.display='none';return;}       // the picture itself is sharp enough
-    paint(cv,d,vals,v.W,v.H,s,x,y,v);done={s,x,y};cv.style.transform='';cv.style.display='block';};
+  const osm=()=>MAP.on&&d&&d.osm;
+  const tiles=()=>{const v=view();if(!done||!v.W||!osm())return;note();if(MAP.bad)return;const now=done;
+    ask(mapJob(box,mv,d.osm,v.W,v.H,now.s,now.x,now.y,v,pw,ph,()=>done===now&&osm(),()=>{shown=now;const k=s/now.s;mv.style.transform=`translate(${x-k*now.x}px,${y-k*now.y}px) scale(${k})`;}));};
+  const note=()=>{box.querySelectorAll('.zosm span').forEach(e=>e.textContent=MAP.bad?'The map could not be loaded. ':'');};
+  const draw=()=>{const v=view();if(!d||!v.W)return;const m=osm();
+    mv.style.display=m?'block':'none';img.style.visibility=m?'hidden':'';
+    box.querySelectorAll('.zosm').forEach(e=>e.style.display=m?'':'none');
+    if(!m&&s*v.fit*(window.devicePixelRatio||1)<1.05){done=null;cv.style.display='none';return;}       // the picture itself is sharp enough
+    paint(cv,d,vals,v.W,v.H,s,x,y,v,m?MAP.cells:0);done={s,x,y};cv.style.transform='';cv.style.display='block';if(m)tiles();};
+  boxes.push({draw,note});
   const show=()=>{const v=view();if(!v.W)return;
     s=Math.min(MAX,Math.max(1,s));x=Math.min(0,Math.max(v.W-v.W*s,x));y=Math.min(0,Math.max(v.H-v.H*s,y));
     Object.assign(img.style,{left:v.ox+'px',top:v.oy+'px',width:pw*v.fit+'px',height:ph*v.fit+'px',
       transform:`translate(${x+(s-1)*v.ox}px,${y+(s-1)*v.oy}px) scale(${s})`});
     lab.textContent=Math.round(s*100)+'%';
     if(!d)return;
-    if(done){const k=s/done.s;cv.style.transform=`translate(${x-k*done.x}px,${y-k*done.y}px) scale(${k})`;}   // the last drawing, until drawn again
+    if(done){const k=s/done.s;cv.style.transform=`translate(${x-k*done.x}px,${y-k*done.y}px) scale(${k})`;}
+    if(shown){const k=s/shown.s;mv.style.transform=`translate(${x-k*shown.x}px,${y-k*shown.y}px) scale(${k})`;}   // the last drawing, until drawn again
     clearTimeout(later);later=setTimeout(draw,120);};
   const at=(f,cx,cy)=>{const r=box.getBoundingClientRect(),px=cx-r.left,py=cy-r.top,n=Math.min(MAX,Math.max(1,s*f));
     x=px-(px-x)*n/s;y=py-(py-y)*n/s;s=n;show();};
@@ -318,8 +378,8 @@ document.querySelectorAll('.zoom').forEach(box=>{
   box.addEventListener('wheel',e=>{
     if(!(e.ctrlKey||e.metaKey||s>1)){hint.classList.add('on');clearTimeout(timer);timer=setTimeout(()=>hint.classList.remove('on'),900);return;}
     e.preventDefault();at(Math.exp(-e.deltaY*(e.deltaMode?0.05:0.0015)),e.clientX,e.clientY);},{passive:false});
-  box.addEventListener('dblclick',e=>{if(e.target.closest('.zbar'))return;at(e.shiftKey?0.5:2,e.clientX,e.clientY);});
-  box.addEventListener('pointerdown',e=>{if(e.target.closest('.zbar'))return;box.setPointerCapture(e.pointerId);
+  box.addEventListener('dblclick',e=>{if(e.target.closest('.zui'))return;at(e.shiftKey?0.5:2,e.clientX,e.clientY);});
+  box.addEventListener('pointerdown',e=>{if(e.target.closest('.zui'))return;box.setPointerCapture(e.pointerId);
     pts.set(e.pointerId,[e.clientX,e.clientY]);drag=[e.clientX,e.clientY];box.classList.add('drag');});
   box.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;
     if(pts.size===2){const[a,b]=[...pts.values()],d0=Math.hypot(a[0]-b[0],a[1]-b[1]);pts.set(e.pointerId,[e.clientX,e.clientY]);
@@ -330,6 +390,10 @@ document.querySelectorAll('.zoom').forEach(box=>{
   box.querySelectorAll('.zbar button').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.z;
     if(k==='in')at(1.6,...mid());else if(k==='out')at(1/1.6,...mid());else if(k==='fit'){s=1;x=y=0;show();}
     else if(document.fullscreenElement)document.exitFullscreen();else box.requestFullscreen&&box.requestFullscreen();}));
+  box.querySelectorAll('.zmap input').forEach(e=>e.addEventListener('input',()=>{           // one setting for all pictures
+    if(e.type==='checkbox')MAP.on=e.checked;else MAP.cells=Math.max(.01,+e.value/100);
+    document.querySelectorAll('.zmap input').forEach(o=>{if(o.type==='checkbox')o.checked=MAP.on;else{o.value=e.type==='range'?e.value:o.value;o.disabled=!MAP.on;}});
+    boxes.forEach(b=>b.draw());}));
   box.addEventListener('fullscreenchange',()=>{s=1;x=y=0;show();});
   new ResizeObserver(show).observe(box);
   if(box.dataset.g&&window.DecompressionStream)       // otherwise the picture is only enlarged
@@ -338,7 +402,7 @@ document.querySelectorAll('.zoom').forEach(box=>{
       {rootMargin:'300px'}).observe(box);
   show();});
 })();
-</script>""".replace("@@FIX@@", str(FIX))
+</script>""".replace("@@FIX@@", str(FIX)).replace("@@LIB@@", MAP_LIB).replace("@@SRI@@", MAP_SRI).replace("@@STYLE@@", MAP_STYLE)
 
 
 def _ints(a, step=0):
@@ -351,6 +415,47 @@ def _ints(a, step=0):
 
 def _bytes(a):
     return base64.b64encode(zlib.compress(np.asarray(a, np.uint8).tobytes(), 6)).decode("ascii")
+
+
+def osm_fit(mesh, mid, z, w, h):
+    """-> (what the page needs to lay OpenStreetMap under a w x h picture, or None; why not).
+
+    x = mid + (p - w / 2) / z is the model position of a picture pixel.  The projection is sent as cubic polynomials both
+    ways between the picture and Web Mercator (the world being 0..1): exact to far below a pixel for a model area."""
+    try:
+        epsg = int(float(getattr(mesh, "epsg", None) or 0)) or (4326 if getattr(mesh, "spherical", False) else 0)
+    except ValueError:
+        epsg = 0
+    if not epsg:
+        return None, "the model gives no EPSG code"
+    try:
+        from pyproj import Transformer
+        from pyproj.exceptions import ProjError
+    except ImportError:
+        return None, "it needs pyproj (pip install pyproj)"
+    a, b = (v.ravel() for v in np.meshgrid(np.linspace(-1.5, 1.5, 31), np.linspace(-1.5, 1.5, 31)))     # with room for a full screen
+    try:
+        x, y = Transformer.from_crs(epsg, 3857, always_xy=True).transform(mid[0] + a * w / z, mid[1] - b * h / z)
+    except ProjError as e:
+        return None, f"EPSG:{epsg} cannot be converted ({e})"
+    size = 2 * np.pi * 6378137.0
+    x, y = np.asarray(x) / size + 0.5, 0.5 - np.asarray(y) / size
+    ok = np.isfinite(x) & np.isfinite(y)
+    seen = ok & (np.abs(a) <= 0.5) & (np.abs(b) <= 0.5)
+    if ok.sum() < 100 or not seen.any():
+        return None, f"the grid lies outside the area of EPSG:{epsg}"
+    c = [float(x[seen].mean()), float(y[seen].mean())]
+    r = float(max(np.ptp(x[seen]), np.ptp(y[seen]))) or 1.0
+    u, v = (x - c[0]) / r, (y - c[1]) / r
+
+    def cubic(p, q):
+        return np.column_stack([p ** i * q ** j for i in range(4) for j in range(4 - i)])
+    to = np.linalg.lstsq(cubic(a[ok], b[ok]), np.column_stack([u, v])[ok], rcond=None)[0]
+    back = np.linalg.lstsq(cubic(u[ok], v[ok]), np.column_stack([a, b])[ok], rcond=None)[0]
+    off = np.abs(cubic(u[seen], v[seen]) @ back - np.column_stack([a, b])[seen]) * (w, h)
+    if off.max() > 1:
+        return None, "the grid covers too large a part of the world"
+    return {"c": c, "r": r, "to": to.T.tolist(), "from": back.T.tolist()}, ""
 
 
 def vector_scene(scene, w, h, width=900, max_height=640):
@@ -381,8 +486,8 @@ def vector_scene(scene, w, h, width=900, max_height=640):
                 continue
             layer.update(size=_ints(size), nodes=_ints(nodes, 1), own=None if own is None else _ints(own, 1))
         layers.append(layer)
-    return {"pts": pts, "layers": layers, "vals": []}
-
+    osm, why = osm_fit(scene.mesh, mid, z, w, h)
+    return {"pts": pts, "layers": layers, "vals": [], "osm": osm, "why": why}
 
 
 class Viewer:
@@ -549,7 +654,7 @@ class Viewer:
                 if values is not None:
                     vec["vals"].append(_bytes(values))
                 img = (f'<div class="zoom" data-g="zg{si}" data-v="{len(vec["vals"]) - 1 if values is not None else -1}" '
-                       f'style="width:{w}px;aspect-ratio:{w}/{h}">{img}<canvas></canvas><div class="zbar">'
+                       f'style="width:{w}px;aspect-ratio:{w}/{h}">{img}<canvas class="map"></canvas><canvas class="cells"></canvas>{OSM_HTML if vec["osm"] else ""}<div class="zbar zui">'
                        '<span>100%</span><button type="button" data-z="in" title="Zoom in">+</button>'
                        '<button type="button" data-z="out" title="Zoom out">&minus;</button>'
                        '<button type="button" data-z="fit" title="Show all (or double click to zoom in, shift + double click to zoom out)">&#8634;</button>'
@@ -575,6 +680,9 @@ class Viewer:
             at, rgb = np.array([s[0] for s in RAMP_BED]), np.array([s[1] for s in RAMP_BED], float)
             ramp = np.column_stack([np.interp(np.arange(255) / 254, at, rgb[:, k]) for k in range(3)])
             vec["pal"] = ["#%02x%02x%02x" % tuple(int(round(v)) for v in c_) for c_ in ramp] + ["#e1e1e1"]
+            why = vec.pop("why")
+            if why:
+                out += f'<p class="muted">No OpenStreetMap background: {_e(why)}.</p>'
             out += f'<script type="application/json" id="zg{si}">{json.dumps(vec, separators=(",", ":"))}</script>'
         return out
 

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.1] - 2026-12-27
+
+### Added
+
+- `sfmsh --html`: OpenStreetMap below the cells, following zoom and drag, with a switch for the map and a slider for the opacity of the cells. The map is reprojected to the model's coordinates (`epsg` in `sfincs.inp`; a geographic grid without one is taken as WGS 84), so the grid itself is not distorted. It needs `pyproj` when the report is written (now in the `mesh` and `all` extras) and a connection when it is viewed (map tiles from OpenFreeMap, drawn with MapLibre); without them, or without an EPSG code, the report is as before and says why.
+
+---
+
 ## [0.9.0] - 2026-12-27
 
 ### Added

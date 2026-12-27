@@ -375,6 +375,11 @@ been run, and it is never changed.
 - Click a cell for its SFINCS numbers (m,n), counted from 1, and its values. On a quadtree grid the
   numbers count per level, level 1 being the coarsest.
 
+`--html` shows the pictures on OpenStreetMap when `sfincs.inp` gives an `epsg` code (needs `pyproj`, part of the
+`mesh` extra). Each picture has a switch for the map and a slider for the opacity of the cells. The map comes from
+[OpenFreeMap](https://openfreemap.org) (OpenStreetMap data) when the page is opened, drawn with MapLibre from unpkg.com, so it
+needs a connection and tells OpenFreeMap which area you look at.
+
 `--map` writes a single web page with a zoomable map of every cell. It works offline and needs no
 Python, so it can be sent to others.
 

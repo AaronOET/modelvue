@@ -691,6 +691,30 @@ def test_sfmsh_regular(sf_model, tmp_path, capsys):
     assert (xy >= 0).all() and (xy <= [w, h]).all() and np.allclose(np.ptp(xy[:, 0]) / np.ptp(xy[:, 1]), np.ptp(m.xy[:, 0]) / np.ptp(m.xy[:, 1]), atol=1e-3)
 
 
+def test_sfmsh_openstreetmap(sf_model, tmp_path):
+    np = pytest.importorskip("numpy")
+    pyproj = pytest.importorskip("pyproj")
+    from types import SimpleNamespace
+    from modelvue._gridvue import osm_fit
+    w, h, z, mid = 900, 640, 0.05, (181000.0, 2511000.0)                 # 18 x 13 km in Taiwan, TWD97
+    fit, why = osm_fit(SimpleNamespace(epsg="3826"), mid, z, w, h)
+    assert not why
+
+    def poly(c, u, v):
+        return c @ [u ** i * v ** j for i in range(4) for j in range(4 - i)]
+    for px, py in ((0, 0), (900, 0), (450, 320), (30, 600), (-400, 900)):
+        x, y = mid[0] + (px - w / 2) / z, mid[1] - (py - h / 2) / z
+        lon, lat = pyproj.Transformer.from_crs(3826, 4326, always_xy=True).transform(x, y)
+        X, Y = lon / 360 + 0.5, 0.5 - np.arcsinh(np.tan(np.radians(lat))) / (2 * np.pi)       # slippy map tile numbers / 2**zoom
+        u, v = (X - fit["c"][0]) / fit["r"], (Y - fit["c"][1]) / fit["r"]
+        a, b = poly(np.array(fit["from"]), u, v)
+        assert np.allclose([(a + 0.5) * w, (b + 0.5) * h], [px, py], atol=0.01)
+        assert np.allclose(poly(np.array(fit["to"]), px / w - 0.5, py / h - 0.5), [u, v], atol=1e-5)
+    assert osm_fit(SimpleNamespace(epsg=None, spherical=True), (120.2, 23.0), 3000, w, h)[0]
+    assert "EPSG" in osm_fit(SimpleNamespace(epsg=None), mid, z, w, h)[1]
+    assert "EPSG:999999" in osm_fit(SimpleNamespace(epsg="999999"), mid, z, w, h)[1]
+
+
 def test_sfmsh_ascii_rotated(sf_model, sf_asc_model):
     np = pytest.importorskip("numpy")
     from modelvue import sfmsh
