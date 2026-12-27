@@ -11,7 +11,7 @@ SFMSH - show the grid of a SFINCS model.
     sfmsh model --map              zoomable map of every cell in the browser, no window
 
 Reads sfincs.inp and the files it names: active cells and mask (binary or ASCII) of a regular grid, or a quadtree grid
-(qtrfile), rotated or not; bed level, subgrid levels, Manning and infiltration per cell; boundary points, discharge points,
+(qtrfile), rotated or not; bed level, subgrid levels (lowest, mean, highest), Manning and infiltration per cell; boundary points, discharge points,
 observation points, cross-sections, thin dams, weirs and drainage structures. The model does not need to have been run and is
 never changed. Needs numpy, and netCDF4 for NetCDF-4 files; the window needs pyvista, pyvistaqt and PySide6.
 
@@ -33,7 +33,7 @@ from .sfvue import CELL_FILES, grid_info, looks_sfincs, parse_inp, read_drn, rea
 
 __all__ = ["build_config", "show", "render_html", "write_html", "render_map", "main", "view", "read_mesh", "open_scene", "MeshError"]
 
-TOP, RANGE = "Highest bed level", "Bed level range"
+TOP, MEAN, RANGE = "Highest bed level", "Mean bed level", "Bed level range"
 #: mask value -> (name, type, colour)
 MASK = {1: ("Active cells", "mask 1", CELL_COLORS[0]), 2: ("Water level boundary cells", "mask 2", "#eb6834"),
         3: ("Outflow boundary cells", "mask 3", "#2a78d6"), 4: ("Wave maker cells", "mask 4", "#eda100"),
@@ -247,15 +247,34 @@ def _subgrid(grid, f):
     try:
         with open_nc(f) as nc:
             low, high = _numbers(nc, "z_zmin"), _numbers(nc, "z_zmax")
+            volume = _numbers(nc, "z_volmax") if "z_volmax" in nc.vars else None
+            levels = nc.dim("levels")
     except UNREADABLE as e:
         grid.warnings.append(f"subgrid levels not read: {e}")
         return False
     if not grid.add(BED, "m", low, f.name):
         return False
     grid.bed_source = f"{f.name}, lowest level in the cell"
+    grid.facts.append(("Subgrid tables", f.name + (f", {levels} levels" if levels else "")))
+    _mean_level(grid, low, high, volume, f.name)
     if grid.add(TOP, "m", high, f.name):
         grid.add(RANGE, "m", high - low, f.name)
     return True
+
+
+def _mean_level(grid, low, high, volume, source):
+    """Mean ground level of each cell: filled to its highest level the cell holds z_volmax, so the ground lies on average
+    z_volmax / area below that level."""
+    if volume is None or len(volume) != len(grid.keep) or len(high) != len(grid.keep):
+        return
+    if grid.spherical:
+        grid.warnings.append(f"{source}: no {MEAN.lower()} on a geographic grid (the cell areas are not in m²)")
+        return
+    area = grid.dx * grid.dy / 4.0 ** grid.level                # cells of the grid, level 0 the coarsest
+    mean = np.full(len(grid.keep), np.nan)
+    lo, hi = low[grid.keep], high[grid.keep]
+    mean[grid.keep] = np.clip(hi - volume[grid.keep] / area, lo, hi)   # rounding in the tables may step just outside
+    grid.add(MEAN, "m", mean, source)
 
 
 def _infiltration(grid, f):
@@ -383,8 +402,9 @@ def render_map(mesh) -> str:
 viewer = Viewer("sfmsh", "SFINCS grid", read_mesh, _pick, (".inp", ".nc"),
                 "Show the grid of a SFINCS model.",
                 f"sfincs.inp, a quadtree grid (.nc), or a folder holding several models (default: the current folder); {BED.lower()} is positive up",
-                "With subgrid tables the bed level of a cell is its lowest pixel; the highest pixel and the difference are listed too.",
-                values_title="Cell values", render_map=render_map)
+                "With subgrid tables the bed level of a cell is its lowest pixel; the mean level (from the volume table), the highest "
+                "pixel and the difference are listed too.",
+                values_title="Cell values", render_map=render_map, zoom=True)
 build_config, show, render_html, write_html = viewer.build_config, viewer.show, viewer.render_html, viewer.write_html
 open_scene, view, main = viewer.open_scene, viewer.view, viewer.main
 

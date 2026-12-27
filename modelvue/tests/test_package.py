@@ -1,5 +1,8 @@
 import importlib
+import base64
 import json
+import re
+import zlib
 
 import pytest
 
@@ -500,6 +503,7 @@ def test_d3d4msh(d3d4_model, tmp_path, capsys):
     assert "East side" in capsys.readouterr().out
     html = modelvue.report(cfg, tmp_path / "g.html").read_text(encoding="utf-8")
     assert html.count("data:image/png;base64,") == 2                    # grid and bed level; all angles are alike
+    assert "zoom" not in html                                           # only sfmsh has zoomable pictures
     json.dumps(d3d4msh.viewer and {k: v for k, v in c.items() if not k.startswith("_")})      # plain numbers only
     alone = modelvue.load(d3d4_model.parent / "a.grd")["meshes"][0]
     assert alone["elements"] == 11 and "Bed level (m)" not in {x["name"] for x in alone["quality"]}
@@ -674,6 +678,17 @@ def test_sfmsh_regular(sf_model, tmp_path, capsys):
     assert "Cell values" in out and "Advised" not in out
     html = modelvue.report(cfg, tmp_path / "g.html").read_text(encoding="utf-8")
     assert html.count("data:image/png;base64,") == 2                    # grid and bed level; all cells have one size
+    assert html.count('<div class="zoom"') == 2 and 'data-z="full"' in html and ".zbar" in html    # pictures one can zoom and drag
+    sent = json.loads(re.search(r'<script type="application/json" id="zg0">(.*?)</script>', html)[1])     # to draw again when zoomed
+    ints = lambda b: np.frombuffer(zlib.decompress(base64.b64decode(b)), "<i4")
+    cells = [y for y in sent["layers"] if y["s"] == "faces"]
+    assert sum(len(ints(y["size"])) for y in cells) == 23 and {y["s"] for y in sent["layers"]} == {"faces", "lines", "points"}
+    assert len(sent["pal"]) == 256 and re.findall(r'data-v="(-?\d+)"', html) == ["-1", "0"]
+    level = np.frombuffer(zlib.decompress(base64.b64decode(sent["vals"][0])), np.uint8)
+    assert len(level) == 23 and (np.argsort(level, kind="stable") == np.argsort(m.bed, kind="stable")).all()
+    xy = np.cumsum(ints(sent["pts"][0]).reshape(-1, 2), axis=0) / 256
+    w, h = map(int, re.search(r"aspect-ratio:(\d+)/(\d+)", html).groups())
+    assert (xy >= 0).all() and (xy <= [w, h]).all() and np.allclose(np.ptp(xy[:, 0]) / np.ptp(xy[:, 1]), np.ptp(m.xy[:, 0]) / np.ptp(m.xy[:, 1]), atol=1e-3)
 
 
 def test_sfmsh_ascii_rotated(sf_model, sf_asc_model):
@@ -694,11 +709,13 @@ def test_sfmsh_quadtree(sf_quadtree):
     c = sfmsh.build_config(str(sf_quadtree))["meshes"][0]
     assert c["shapes"] == {"20 m cell": 4, "10 m cell": 4} and c["facts"]["Grid"] == "quadtree, 2 levels" and c["facts"]["EPSG"] == "3826"
     assert c["warnings"] == ["observation points outside the active cells: inactive"]
-    assert [q["name"] for q in c["quality"]] == ["Bed level (m)", "Highest bed level (m)", "Bed level range (m)", "Infiltration rate (mm/h)",
-                                                 "Cell size (m)"]
+    assert [q["name"] for q in c["quality"]] == ["Bed level (m)", "Mean bed level (m)", "Highest bed level (m)", "Bed level range (m)",
+                                                 "Infiltration rate (mm/h)", "Cell size (m)"]
+    assert c["facts"]["Subgrid tables"] == "sub.nc"
     m = sfmsh.read_mesh(sf_quadtree)
     assert m.bed.tolist() == [0, 1, 2, 3, 5, 6, 7, 8]                   # subgrid levels, without the inactive cell
     assert np.allclose(m.metric("Cell size"), [20] * 4 + [10] * 4) and np.allclose(m.metric("Bed level range"), 2)
+    assert np.allclose(m.metric("Mean bed level"), m.bed + 0.5)          # 1.5 m of water over 400 or 100 m² cells filled to the top
     assert m.cell_name(4) == "cell (3,1) of level 2" and np.allclose(m.centroids[4], [95, 225])       # x goes north
     assert m.cells_at(m.centroids).tolist() == list(range(8)) and m.cells_at([(95, 225)]).tolist() == [4]
     # neighbours share whole edges also where the cell size changes: 2 between large, 4 between small, 2 + 2 + 2 between them

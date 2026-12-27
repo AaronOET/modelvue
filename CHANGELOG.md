@@ -9,12 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.0] - 2026-12-27
+
+### Added
+
+- `sfmsh`: a **Mean bed level** layer from the subgrid tables (the cell's average ground level, `z_zmax - z_volmax / cell area`), between the lowest and the highest subgrid level, in the window, `--info`, `--html` and `--map`; the subgrid file and its number of levels are listed with the grid facts. On a geographic grid the layer is left out with a warning, and subgrid files without `z_volmax` do not get it.
+- `sfmsh --html`: the pictures can be zoomed and dragged about: Ctrl + mouse wheel (or plain wheel once zoomed in) zooms around the pointer, double click zooms in and Shift + double click out, two fingers pinch on a touch screen, and buttons on each picture zoom in, zoom out, show all and go full screen. The resolution follows the zoom (up to 200x): the browser draws the visible cells, lines and points again for each view, with cell outlines once the cells are large enough. The report carries the grid for this, which makes it about a third larger; a browser too old for it only enlarges the picture. The other grid viewers can switch this on with `Viewer(..., zoom=True)`.
+
+---
+
 ## [0.8.0] - 2026-12-27
 
 ### Added
 
 - `sfmsh`: grid of a SFINCS model (`sfincs.inp`, or a quadtree `.nc` alone) - regular (binary or ASCII) and quadtree grids, rotated or not; cells by mask, bed level, subgrid levels, Manning, infiltration, boundary points, discharges, observation points, cross-sections, thin dams, weirs and drainage structures. Opens the interactive window of the other mesh viewers; `--info` prints instead, and `--html` writes a report with pictures. Install with `pip install "modelvue[mesh]"`.
 - `sfmsh --map` writes a self-contained, zoomable browser map of every cell.
+
+### Changed
+
+- Grid viewers (`d3d4msh`, `dfm12msh`, `dfm23msh`, `sfmsh`): the table of values per cell leaves out the *Best*, *Advised* and *Cells above* columns when no value has them, and values that a reader brings along are listed with their unit.
 
 ---
 
@@ -36,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ansmsh`: meshes of ANSYS Fluent (`.msh`, `.cas`, also `.gz` / `.h5`) and Workbench Mechanical (`ds.dat`, `.cdb`, `.inp`) - counts, shapes, size, zones or bodies, supports, loads, contacts, named selections and quality; opens an interactive 3D window; `--info` prints instead, and `--html` writes a report with pictures of the mesh. Needs numpy; the window needs `pip install "modelvue[ansmsh]"`.
 - `modelvue` detects Fluent meshes, Workbench projects (`.wbpj`) and ANSYS input files; a mesh file next to another model is taken as an input of that model.
+- The `all` extra also installs the packages of the mesh window (pyvista, pyvistaqt, PySide6, qtpy).
 
 ---
 
@@ -44,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `sfvue`: configuration of a SFINCS model - grid, mask and per-cell inputs, times, processes, boundaries and forcing (incl. gridded NetCDF rainfall), observation points and structures, map / his results (bed level, maximum depth, rainfall maps, water levels, discharges) and the run log; HTML report with raster maps of the regular grid.
+- `modelvue` detects SFINCS models (`sfincs.inp`, or any `.inp` with SFINCS keys and no `[SECTIONS]`); SWMM and EPANET `.inp` files are detected as before. NetCDF-4 inputs and results need netCDF4.
 - `svg_lines(..., legend=False)` leaves out the in-chart legend.
 
 ---

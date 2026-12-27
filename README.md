@@ -368,8 +368,8 @@ been run, and it is never changed.
 
 - **Grids**: regular (`indexfile` and `mskfile`, binary or ASCII) and quadtree (`qtrfile`), rotated
   or not. Cells are shown by mask: active, water level boundary, outflow boundary and so on.
-- **Values per cell**: bed level, or with subgrid tables the lowest and highest level in the cell
-  and their difference; Manning, infiltration and other per-cell inputs; cell size.
+- **Values per cell**: bed level, or with subgrid tables the lowest, mean and highest level in the
+  cell and the range; Manning, infiltration and other per-cell inputs; cell size.
 - **On the map**: water level boundary points, discharge points, drainage structures, thin dams,
   weirs, cross-sections and observation points. Points outside the active cells are reported.
 - Click a cell for its SFINCS numbers (m,n), counted from 1, and its values. On a quadtree grid the
@@ -383,7 +383,7 @@ sfmsh                                  # window on the current folder
 sfmsh 201907_Danas                     # a model folder, or its sfincs.inp
 sfmsh sfincs.nc                        # a quadtree grid without its model
 sfmsh --info 201907_Danas              # print the details, no window
-sfmsh 201907_Danas --html              # HTML report with pictures
+sfmsh 201907_Danas --html              # HTML report with pictures to zoom and drag
 sfmsh 201907_Danas --map               # zoomable map in the browser
 sfmsh runs --mesh Gaemi --map          # one model of many below a folder
 ```

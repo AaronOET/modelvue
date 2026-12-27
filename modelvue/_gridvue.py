@@ -5,10 +5,12 @@ The window and the still pictures are those of ansmsh; a tool only brings its re
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -217,14 +219,181 @@ figure.mesh figcaption{color:var(--muted);font-size:12px;margin-bottom:4px}
 .scale{display:flex;align-items:center;gap:8px;font-size:12px;margin:-8px 0 14px} .scale i{display:block;width:240px;height:12px;border-radius:3px}
 """
 
+# pictures one can zoom (wheel, buttons, double click, pinch) and drag about; the grid is drawn again in the
+# browser for each view, from its cells, lines and points carried in the page, so it stays sharp at any zoom
+FIX = 256                       # positions are sent in 1/256 of a picture pixel
+ZOOM_CSS = """
+.zoom{position:relative;overflow:hidden;max-width:100%;background:#fff;border:1px solid var(--line);border-radius:6px;
+  cursor:grab;touch-action:none;user-select:none}
+.zoom.drag{cursor:grabbing} .zoom:fullscreen{max-width:none;width:100vw!important;height:100vh;aspect-ratio:auto;border:0;border-radius:0}
+figure.mesh .zoom img{position:absolute;left:0;top:0;width:100%;height:100%;max-width:none;border:0;border-radius:0;transform-origin:0 0}
+.zoom canvas{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;display:none}
+.zbar{position:absolute;top:6px;right:6px;display:flex;gap:3px;opacity:.55;transition:opacity .15s;z-index:2}
+.zoom:hover .zbar,.zoom:focus-within .zbar{opacity:1}
+.zbar button{width:26px;height:26px;padding:0;font:600 14px/24px system-ui,sans-serif;color:#222;background:#fffe;border:1px solid #bbb;
+  border-radius:4px;cursor:pointer} .zbar button:hover{background:#eef3ff}
+.zbar span{align-self:center;min-width:42px;padding:0 4px;font:11px system-ui,sans-serif;color:#333;background:#fffd;border-radius:3px;text-align:center}
+.zhint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0008;color:#fff;font-size:15px;
+  opacity:0;pointer-events:none;transition:opacity .25s;z-index:3} .zhint.on{opacity:1}
+"""
+ZOOM_JS = """<script>
+(()=>{
+const FIX=@@FIX@@, MAX=200, geo={};
+const bytes=b=>{const t=atob(b),a=new Uint8Array(t.length);for(let i=0;i<t.length;i++)a[i]=t.charCodeAt(i);return a;};
+const inflate=b=>new Response(new Blob([bytes(b)]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+const ints=async(b,step)=>{const a=new Int32Array(await inflate(b));if(step)for(let i=step;i<a.length;i++)a[i]+=a[i-step];return a;};
+const load=id=>geo[id]||(geo[id]=(async()=>{        // cells, lines and points of one grid, shared by its pictures
+  const d=JSON.parse(document.getElementById(id).textContent);
+  d.pts=await Promise.all(d.pts.map(p=>ints(p,2)));
+  for(const L of d.layers){L.nodes=await ints(L.nodes,1);if(L.own)L.own=await ints(L.own,1);
+    if(L.size){const n=await ints(L.size,0),o=new Int32Array(n.length+1);for(let i=0;i<n.length;i++)o[i+1]=o[i]+n[i];L.off=o;}}
+  d.vals=d.vals.map(v=>({b:v}));
+  return d;})());
+const values=async(d,i)=>{if(i<0)return null;const v=d.vals[i];if(!v.a)v.a=new Uint8Array(await inflate(v.b));return v.a;};
+
+const rgba=h=>(255<<24|parseInt(h.slice(5,7),16)<<16|parseInt(h.slice(3,5),16)<<8|parseInt(h.slice(1,3),16))>>>0;
+// Draw the view; a picture pixel p is shown at x + s * (ox + fit * p).  Cells are filled pixel by pixel: canvas paths
+// take minutes for 200,000 of them.
+function paint(cv,d,vals,W,H,s,x,y,v){
+  const r=window.devicePixelRatio||1,cw=Math.max(1,Math.round(W*r)),ch=Math.max(1,Math.round(H*r));
+  if(cv.width!==cw||cv.height!==ch){cv.width=cw;cv.height=ch;}
+  const c=cv.getContext('2d'),im=c.createImageData(cw,ch),px=new Uint32Array(im.data.buffer).fill(0xffffffff),line=new Uint8Array(cw*ch);
+  const k=s*v.fit/FIX*r,bx=(x+s*v.ox)*r,by=(y+s*v.oy)*r,big=36*r*r;
+  const P=d.pts.map(p=>{const q=new Float32Array(p.length);for(let i=0;i<p.length;i+=2){q[i]=bx+k*p[i];q[i+1]=by+k*p[i+1];}return q;});
+  const mark=(ax,ay,ex,ey)=>{let t0=0,t1=1;const dx=ex-ax,dy=ey-ay;         // an outline, cut to the view
+    for(const[p,q]of[[-dx,ax],[dx,cw-1-ax],[-dy,ay],[dy,ch-1-ay]]){if(p===0){if(q<0)return;}
+      else{const t=q/p;if(p<0){if(t>t0)t0=t;}else if(t<t1)t1=t;}}
+    if(t0>t1)return;
+    const m=Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))*(t1-t0)));
+    for(let i=0;i<=m;i++){const t=t0+(t1-t0)*i/m;line[Math.max(0,Math.floor(ay+t*dy))*cw+Math.max(0,Math.floor(ax+t*dx))]=1;}};
+  const pal=d.rgba||(d.rgba=d.pal.map(rgba));
+  for(const L of d.layers){if(L.s!=='faces')continue;
+    const q=P[L.p],n=L.nodes,off=L.off,own=vals&&L.own,one=rgba(L.c);
+    for(let f=0;f<off.length-1;f++){const a=off[f],b=off[f+1];let x0=1e30,x1=-1e30,y0=1e30,y1=-1e30;
+      for(let j=a;j<b;j++){const u=q[2*n[j]],w=q[2*n[j]+1];if(u<x0)x0=u;if(u>x1)x1=u;if(w<y0)y0=w;if(w>y1)y1=w;}
+      if(x1<0||y1<0||x0>cw||y0>ch)continue;
+      const col=own?pal[vals[own[f]]]:one,e=(x1-x0)*(y1-y0)>big;
+      const top=Math.max(0,Math.ceil(y0-.5)),end=Math.min(ch,Math.ceil(y1-.5));
+      for(let row=top;row<end;row++){const yc=row+.5;let l=1e30,g=-1e30;
+        for(let j=a;j<b;j++){const i=2*n[j],m=2*n[j+1<b?j+1:a],ya=q[i+1],yb=q[m+1];
+          if(ya===yb||(ya<yc)===(yb<yc))continue;
+          const u=q[i]+(yc-ya)/(yb-ya)*(q[m]-q[i]);if(u<l)l=u;if(u>g)g=u;}
+        const i0=Math.max(0,Math.ceil(l-.5)),i1=Math.min(cw,Math.ceil(g-.5));
+        if(i1>i0)px.fill(col,row*cw+i0,row*cw+i1);}
+      if(e)for(let j=a;j<b;j++){const i=2*n[j],m=2*n[j+1<b?j+1:a];mark(q[i],q[i+1],q[m],q[m+1]);}}}
+  for(let i=0,o=im.data;i<line.length;i++)if(line[i]){o[4*i]=.35*o[4*i]+24.7;o[4*i+1]=.35*o[4*i+1]+31.9;o[4*i+2]=.35*o[4*i+2]+39;}
+  c.putImageData(im,0,0);
+  for(const L of d.layers){if(L.s==='faces')continue;
+    const q=P[L.p],n=L.nodes,off=L.off,R=(L.s==='lines'?1.5:3)*r;let t=new Path2D(),m=0;
+    c.fillStyle=c.strokeStyle=L.c;c.lineWidth=2*R;c.lineCap=c.lineJoin='round';
+    const put=()=>{if(L.s==='lines')c.stroke(t);else c.fill(t);t=new Path2D();m=0;};
+    if(L.s==='lines')for(let f=0;f<off.length-1;f++)for(let j=off[f];j<off[f+1]-1;j++){
+      const i=2*n[j],e=2*n[j+1],u=q[i],w=q[i+1],g=q[e],h=q[e+1];
+      if(Math.max(u,g)<-R||Math.max(w,h)<-R||Math.min(u,g)>cw+R||Math.min(w,h)>ch+R)continue;
+      t.moveTo(u,w);t.lineTo(g,h);if(++m===300)put();}
+    else for(const i of n){const u=q[2*i],w=q[2*i+1];if(u<-R||w<-R||u>cw+R||w>ch+R)continue;
+      t.moveTo(u+R,w);t.arc(u,w,R,0,2*Math.PI);if(++m===300)put();}
+    put();}
+}
+
+document.querySelectorAll('.zoom').forEach(box=>{
+  const img=box.querySelector('img'),cv=box.querySelector('canvas'),lab=box.querySelector('.zbar span'),hint=box.querySelector('.zhint');
+  const pw=+img.getAttribute('width'),ph=+img.getAttribute('height');
+  let s=1,x=0,y=0,drag=null,timer,later,d=null,vals=null,done=null;const pts=new Map();
+  const view=()=>{const W=box.clientWidth,H=box.clientHeight,fit=Math.min(W/pw,H/ph);return{W,H,fit,ox:(W-pw*fit)/2,oy:(H-ph*fit)/2};};
+  const draw=()=>{const v=view();if(!d||!v.W)return;
+    if(s*v.fit*(window.devicePixelRatio||1)<1.05){done=null;cv.style.display='none';return;}       // the picture itself is sharp enough
+    paint(cv,d,vals,v.W,v.H,s,x,y,v);done={s,x,y};cv.style.transform='';cv.style.display='block';};
+  const show=()=>{const v=view();if(!v.W)return;
+    s=Math.min(MAX,Math.max(1,s));x=Math.min(0,Math.max(v.W-v.W*s,x));y=Math.min(0,Math.max(v.H-v.H*s,y));
+    Object.assign(img.style,{left:v.ox+'px',top:v.oy+'px',width:pw*v.fit+'px',height:ph*v.fit+'px',
+      transform:`translate(${x+(s-1)*v.ox}px,${y+(s-1)*v.oy}px) scale(${s})`});
+    lab.textContent=Math.round(s*100)+'%';
+    if(!d)return;
+    if(done){const k=s/done.s;cv.style.transform=`translate(${x-k*done.x}px,${y-k*done.y}px) scale(${k})`;}   // the last drawing, until drawn again
+    clearTimeout(later);later=setTimeout(draw,120);};
+  const at=(f,cx,cy)=>{const r=box.getBoundingClientRect(),px=cx-r.left,py=cy-r.top,n=Math.min(MAX,Math.max(1,s*f));
+    x=px-(px-x)*n/s;y=py-(py-y)*n/s;s=n;show();};
+  const mid=()=>{const r=box.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2];};
+  box.addEventListener('wheel',e=>{
+    if(!(e.ctrlKey||e.metaKey||s>1)){hint.classList.add('on');clearTimeout(timer);timer=setTimeout(()=>hint.classList.remove('on'),900);return;}
+    e.preventDefault();at(Math.exp(-e.deltaY*(e.deltaMode?0.05:0.0015)),e.clientX,e.clientY);},{passive:false});
+  box.addEventListener('dblclick',e=>{if(e.target.closest('.zbar'))return;at(e.shiftKey?0.5:2,e.clientX,e.clientY);});
+  box.addEventListener('pointerdown',e=>{if(e.target.closest('.zbar'))return;box.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId,[e.clientX,e.clientY]);drag=[e.clientX,e.clientY];box.classList.add('drag');});
+  box.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;
+    if(pts.size===2){const[a,b]=[...pts.values()],d0=Math.hypot(a[0]-b[0],a[1]-b[1]);pts.set(e.pointerId,[e.clientX,e.clientY]);
+      const[c,q]=[...pts.values()],d1=Math.hypot(c[0]-q[0],c[1]-q[1]);if(d0>0)at(d1/d0,(c[0]+q[0])/2,(c[1]+q[1])/2);return;}
+    pts.set(e.pointerId,[e.clientX,e.clientY]);x+=e.clientX-drag[0];y+=e.clientY-drag[1];drag=[e.clientX,e.clientY];show();});
+  const up=e=>{pts.delete(e.pointerId);const p=[...pts.values()][0];drag=p?[...p]:null;if(!pts.size)box.classList.remove('drag');};
+  box.addEventListener('pointerup',up);box.addEventListener('pointercancel',up);
+  box.querySelectorAll('.zbar button').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.z;
+    if(k==='in')at(1.6,...mid());else if(k==='out')at(1/1.6,...mid());else if(k==='fit'){s=1;x=y=0;show();}
+    else if(document.fullscreenElement)document.exitFullscreen();else box.requestFullscreen&&box.requestFullscreen();}));
+  box.addEventListener('fullscreenchange',()=>{s=1;x=y=0;show();});
+  new ResizeObserver(show).observe(box);
+  if(box.dataset.g&&window.DecompressionStream)       // otherwise the picture is only enlarged
+    new IntersectionObserver((es,o)=>{if(!es.some(e=>e.isIntersecting))return;o.disconnect();
+      load(box.dataset.g).then(async g=>{vals=await values(g,+box.dataset.v);d=g;show();}).catch(e=>console.warn('modelvue zoom:',e));},
+      {rootMargin:'300px'}).observe(box);
+  show();});
+})();
+</script>""".replace("@@FIX@@", str(FIX))
+
+
+def _ints(a, step=0):
+    """Whole numbers, as differences ``step`` apart when step > 0, packed for the page: base64 of zlib of int32."""
+    a = np.asarray(a, np.int64)
+    if step and len(a) > step:
+        a = np.concatenate([a[:step], a[step:] - a[:-step]])
+    return base64.b64encode(zlib.compress(a.astype("<i4").tobytes(), 6)).decode("ascii")
+
+
+def _bytes(a):
+    return base64.b64encode(zlib.compress(np.asarray(a, np.uint8).tobytes(), 6)).decode("ascii")
+
+
+def vector_scene(scene, w, h, width=900, max_height=640):
+    """What draw() puts in a w x h picture, as cells, lines and points in picture pixels, for the browser to draw at any zoom."""
+    lo, hi = scene.bounds
+    span = np.maximum(hi - lo, 1e-9 * (scene.size or 1.0))
+    z = min((width - 24) / span[0], (max_height - 24) / span[1])         # as ansmsh.picture.Canvas
+    mid = (lo + hi) / 2
+    pts, index, layers = [], {}, []
+    for y in scene.layers():
+        points = scene.arrays(y.shape, y.source)[0]
+        if id(points) not in index:
+            q = np.column_stack([(points[:, 0] - mid[0]) * z + w / 2, h / 2 - (points[:, 1] - mid[1]) * z])
+            q = np.clip(np.rint(np.nan_to_num(q) * FIX), -2 ** 30, 2 ** 30)
+            index[id(points)] = len(pts)
+            pts.append(_ints(q.ravel(), 2))
+        layer = {"s": y.shape, "p": index[id(points)], "c": scene.parts[y.key].color}
+        if y.shape == "points":
+            layer["nodes"] = _ints(y.ids, 1)
+        else:
+            size, nodes = scene.polygons(y.shape, y.ids, y.source)
+            own = y.owners if y.shape == "faces" else None
+            ok = size >= (3 if y.shape == "faces" else 2)
+            if not ok.all():
+                nodes, size = nodes[np.repeat(ok, size)], size[ok]
+                own = None if own is None else own[ok]
+            if not len(size):
+                continue
+            layer.update(size=_ints(size), nodes=_ints(nodes, 1), own=None if own is None else _ints(own, 1))
+        layers.append(layer)
+    return {"pts": pts, "layers": layers, "vals": []}
+
+
 
 class Viewer:
     """One tool: its name, reader and texts, and everything a modelvue tool offers."""
 
-    def __init__(self, tool, title, read, pick, suffixes, about, path_help, quality_note="", values_title="Grid quality", render_map=None):
+    def __init__(self, tool, title, read, pick, suffixes, about, path_help, quality_note="", values_title="Grid quality", render_map=None,
+                 zoom=False):
         self.tool, self.app, self.read_mesh, self.pick = tool, title, read, pick
         self.suffixes, self.about, self.path_help, self.quality_note = suffixes, about, path_help, quality_note
         self.values_title, self.render_map = values_title, render_map      # render_map(mesh) -> page, for --map
+        self.zoom = zoom        # HTML pictures one can zoom and drag, drawn again by the browser at each zoom
         # what the window asks for
         self.errors = (MeshError, ValueError, KeyError, IndexError)
         self.filter = f"Models and grids ({' '.join('*' + s for s in suffixes)});;All files (*)"
@@ -361,17 +530,32 @@ class Viewer:
             print(f"  ! {w}")
 
     # ---- HTML ----------------------------------------------------------
-    def _pictures(self, c):
+    def _pictures(self, c, si=0):
         from .ansmsh.picture import draw
         try:
             scene = c["_scene"] if "_scene" in c else self.open_scene(c["path"])
         except UNREADABLE as e:                 # moved or changed since the configuration was built
             return f'<p class="warn">No picture: {_e(e)}</p>'
 
-        def figure(caption, **kw):
+        vec = {}
+
+        def figure(caption, values=None, **kw):
             raw, w, h, keys = draw(scene, **kw)
-            return (f'<figure class="mesh"><figcaption>{_e(caption)}</figcaption><img width="{w}" height="{h}" alt="{_e(caption)}" '
-                    f'src="data:image/png;base64,{png_base64(w, h, raw)}"></figure>'), [scene.parts[k] for k in keys]
+            img = (f'<img width="{w}" height="{h}" alt="{_e(caption)}" draggable="false" '
+                   f'src="data:image/png;base64,{png_base64(w, h, raw)}">')
+            if self.zoom:
+                if not vec:
+                    vec.update(vector_scene(scene, w, h))
+                if values is not None:
+                    vec["vals"].append(_bytes(values))
+                img = (f'<div class="zoom" data-g="zg{si}" data-v="{len(vec["vals"]) - 1 if values is not None else -1}" '
+                       f'style="width:{w}px;aspect-ratio:{w}/{h}">{img}<canvas></canvas><div class="zbar">'
+                       '<span>100%</span><button type="button" data-z="in" title="Zoom in">+</button>'
+                       '<button type="button" data-z="out" title="Zoom out">&minus;</button>'
+                       '<button type="button" data-z="fit" title="Show all (or double click to zoom in, shift + double click to zoom out)">&#8634;</button>'
+                       '<button type="button" data-z="full" title="Full screen">&#x26F6;</button></div>'
+                       '<div class="zhint">Ctrl + wheel to zoom, drag to move</div></div>')
+            return f'<figure class="mesh"><figcaption>{_e(caption)}</figcaption>{img}</figure>', [scene.parts[k] for k in keys]
         img, seen = figure("Grid with boundaries, structures and observation points")
         out = img + legend([(f"background:{p.color}", p.name, "bx") for p in seen[:24]]
                            + ([("", f"and {len(seen) - 24} more", "bx")] if len(seen) > 24 else []))
@@ -384,9 +568,14 @@ class Viewer:
             t = np.clip((v - lim[0]) / (lim[1] - lim[0]), 0, 1)
             at, rgb = np.array([s[0] for s in RAMP_BED]), np.array([s[1] for s in RAMP_BED], float)
             colors = np.where(np.isnan(t)[:, None], 225.0, np.column_stack([np.interp(np.nan_to_num(t), at, rgb[:, k]) for k in range(3)]))
-            img, _ = figure(scene.metric_title(name), colors=colors)
+            img, _ = figure(scene.metric_title(name), np.where(np.isnan(t), 255, np.rint(np.nan_to_num(t) * 254)), colors=colors)
             stops = ",".join(f"rgb{c_} {100 * s:g}%" for s, c_ in RAMP_BED)
             out += img + f'<div class="scale">{g(lim[0])}<i style="background:linear-gradient(90deg,{stops})"></i>{g(lim[1])}</div>'
+        if vec:
+            at, rgb = np.array([s[0] for s in RAMP_BED]), np.array([s[1] for s in RAMP_BED], float)
+            ramp = np.column_stack([np.interp(np.arange(255) / 254, at, rgb[:, k]) for k in range(3)])
+            vec["pal"] = ["#%02x%02x%02x" % tuple(int(round(v)) for v in c_) for c_ in ramp] + ["#e1e1e1"]
+            out += f'<script type="application/json" id="zg{si}">{json.dumps(vec, separators=(",", ":"))}</script>'
         return out
 
     def _mesh_html(self, c, si):
@@ -406,7 +595,7 @@ class Viewer:
         pairs += [("Bed level from", c["bed_source"]), *c["layers"].items(), ("Saved", c["modified"])]
         add("sum", "Summary", '<div class="stats">' + "".join(f'<div class="stat"><b>{_e(v)}</b><span>{_e(k)}</span></div>' for v, k in tiles)
             + "</div>" + _two([(k, v) for k, v in pairs if v]))
-        add("pic", "Pictures", self._pictures(c))
+        add("pic", "Pictures", self._pictures(c, si))
         add("parts", "On the map", _table(["Group", "Name", "Type", "Count"], [[_e(p["group"]), _e(p["name"]), _e(p["type"]), f"{p['count']:,}"]
                                                                                 for p in c["parts"]]), str(len(c["parts"])))
         if c["quality"]:
@@ -433,7 +622,9 @@ class Viewer:
             body.append("<section><h2>Without a grid</h2><ul>" + "".join(f"<li>{_e(n)}</li>" for n in cfg["notes"]) + "</ul></section>")
         one = cfg["meshes"][0] if len(cfg["meshes"]) == 1 else None
         sub = f"{one['elements']:,} cells, {one['nodes']:,} nodes" if one else f"{len(cfg['meshes'])} grids"
-        return page(self.app, self.tool, one["name"] if one else cfg["name"], sub, nav, body, cfg["root"], CSS)
+        if self.zoom:
+            body.append(ZOOM_JS)
+        return page(self.app, self.tool, one["name"] if one else cfg["name"], sub, nav, body, cfg["root"], CSS + (ZOOM_CSS if self.zoom else ""))
 
     def write_html(self, cfg, out: Path, open_browser=True):
         return write_page(self.render_html(cfg), out, open_browser)

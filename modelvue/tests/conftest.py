@@ -595,7 +595,8 @@ def sf_quadtree(tmp_path):
          + [("z", ["f"], "f", [-1.0] * len(cells), {})],
          {"x0": 100.0, "y0": 200.0, "dx": 20.0, "dy": 20.0, "rotation": 90.0, "nmax": 2, "mmax": 3, "nr_levels": 2})
     _nc3(m / "sub.nc", [("np", len(cells))], [("z_zmin", ["np"], "f", [float(k) for k in range(9)], {}),
-                                              ("z_zmax", ["np"], "f", [k + 2.0 for k in range(9)], {})])
+                                              ("z_zmax", ["np"], "f", [k + 2.0 for k in range(9)], {}),
+                                              ("z_volmax", ["np"], "f", [600.0] * 5 + [150.0] * 4, {})])
     _nc3(m / "inf.nc", [("f", len(cells))], [("qinf", ["f"], "f", [5.0] * len(cells), {})])
     (m / "sfincs.obs").write_text('95.0 225.0 "in the small cell"\n70.0 250.0 "inactive"\n')
     return m
