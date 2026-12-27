@@ -376,9 +376,23 @@ been run, and it is never changed.
   numbers count per level, level 1 being the coarsest.
 
 `--html` shows the pictures on OpenStreetMap when `sfincs.inp` gives an `epsg` code (needs `pyproj`, part of the
-`mesh` extra). Each picture has a switch for the map and a slider for the opacity of the cells. The map comes from
+`mesh` extra). Each picture has a choice of map and a slider for the opacity of the cells. The map comes from
 [OpenFreeMap](https://openfreemap.org) (OpenStreetMap data) when the page is opened, drawn with MapLibre from unpkg.com, so it
 needs a connection and tells OpenFreeMap which area you look at.
+
+`--bathy FILE` lays your own bathymetry below the cells, with a colour scale and relief shading
+(which can be switched off): in the window, in `--html` and in `--map`.
+The detail follows the zoom, down to the cells of the file, whose edges
+show when zoomed in (up to 12 million of them; a larger file is averaged). A file in other coordinates than the model is
+resampled, so there the cells are those of the resampled bathymetry.
+In the window, File > Open bathymetry does the same. The opacity of the cells and the bathymetry itself can be changed in
+all three; the pictures of `--html` can also be switched to the street map. It is stored in the pages, so it needs no connection.
+
+- **Files**: GeoTIFF (needs `tifffile`, and `imagecodecs` for some compressions), ESRI ASCII grid (`.asc`), NetCDF with
+  evenly spaced x and y or lon and lat, and XYZ points on a regular grid (`.xyz`, `.txt`, `.csv`).
+- **Values**: elevations in m, positive up (sea bed negative). NetCDF variables marked `positive: down` are turned round.
+- **Coordinates**: converted to those of the model. If the file does not give its system (a `.asc` or `.xyz` without a
+  `.prj`), that of the model is assumed; `--bathy-epsg 4326` sets another.
 
 `--map` writes a single web page with a zoomable map of every cell. It works offline and needs no
 Python, so it can be sent to others.
@@ -389,6 +403,7 @@ sfmsh 201907_Danas                     # a model folder, or its sfincs.inp
 sfmsh sfincs.nc                        # a quadtree grid without its model
 sfmsh --info 201907_Danas              # print the details, no window
 sfmsh 201907_Danas --html              # HTML report with pictures to zoom and drag
+sfmsh 201907_Danas --bathy bathy.tif   # your bathymetry below the cells; also with --html and --map
 sfmsh 201907_Danas --map               # zoomable map in the browser
 sfmsh runs --mesh Gaemi --map          # one model of many below a folder
 ```

@@ -79,6 +79,7 @@ def build_window(source=AnsysSource):
             self.loader = None
             self.workers = []           # still running, including replaced ones
             self.actors = {}            # actor address -> layer
+            self.deep_mesh = None       # bathymetry: (rectangle, plain texture, one with relief)
             self.selected = None        # key of the highlighted part
             self.picked = None          # element row last clicked
             self.press = None
@@ -93,6 +94,7 @@ def build_window(source=AnsysSource):
             self.timer.timeout.connect(self.redraw)
             self._build_panel()
             self._build_menu()
+            self.plot.renderer.AddObserver("StartEvent", self._cells_or_smooth)
             self.options.setEnabled(False)
 
         # ---- widgets ---------------------------------------------------
@@ -100,6 +102,8 @@ def build_window(source=AnsysSource):
             f = self.menuBar().addMenu("&File")
             self._action(f, "&Open project or mesh...", "Ctrl+O", self.ask_open)
             self._action(f, "Choose &folder...", "Ctrl+Shift+O", self.ask_folder)
+            if hasattr(source, "underlay") and source.zoom:
+                self._action(f, "Open &bathymetry...", "Ctrl+B", self.ask_bathymetry)
             self._action(f, "&Refresh list", "F5", self.refresh)
             self._action(f, "Save &picture...", "Ctrl+S", self.save_picture)
             f.addSeparator()
@@ -191,6 +195,17 @@ def build_window(source=AnsysSource):
             self.opacity.setValue(100)
             self.opacity.valueChanged.connect(self.later)
             g.addRow("Opacity", self.opacity)
+            self.deep = QtWidgets.QCheckBox()           # bathymetry below the cells
+            self.deep.setChecked(True)
+            self.deep.toggled.connect(self.later)
+            self.relief = QtWidgets.QCheckBox("Relief shading")
+            self.relief.setChecked(True)
+            self.relief.toggled.connect(self.later)
+            self.deep_key = QtWidgets.QLabel()
+            self.deep_key.setTextFormat(Qt.RichText)
+            for w in (self.deep, self.relief, self.deep_key):
+                w.hide()
+                g.addRow(w)
             col.addWidget(box)
 
             self.cut_box = QtWidgets.QGroupBox("Cut (keeps whole elements)")
@@ -367,7 +382,80 @@ def build_window(source=AnsysSource):
             self._mark_open()
             self.statusBar().showMessage(f"Reading {path} ...")
             self.options.setEnabled(False)
-            self.loader = self._work(lambda: source.open_scene(path), self._loaded, self._load_failed)
+            self.loader = self._work(lambda: self._read(path), self._loaded, self._load_failed)
+
+        def _read(self, path):
+            scene = source.open_scene(path)
+            raster = getattr(source, "bathymetry", None)
+            scene.deep = source.underlay(scene, raster) if raster else (None, "")
+            return scene
+
+        def ask_bathymetry(self):
+            start = self.path or self.root or Path.cwd()
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Open bathymetry", str(start if start.is_dir() else start.parent),
+                "Bathymetry (*.tif *.tiff *.asc *.nc *.xyz *.txt *.csv);;All files (*)")
+            if path:
+                self.open_bathymetry(path)
+
+        def open_bathymetry(self, path):
+            scene = self.scene
+            self.statusBar().showMessage(f"Reading {path} ...")
+
+            def read():
+                raster = source.read_bathymetry(path)
+                return raster, scene, source.underlay(scene, raster) if scene else (None, "")
+            self._work(read, self._bathymetry_read, self._failed)
+
+        def _bathymetry_read(self, found):
+            source.bathymetry, scene, deep = found
+            if self.loader and self.loader.isRunning() or scene is not self.scene:
+                if self.path:
+                    self.load(self.path)                # another grid was opened meanwhile: read it with this bathymetry
+                return
+            self.statusBar().showMessage(f"{source.bathymetry.name} will be shown below the next grid")
+            if scene:
+                scene.deep = deep
+                self._show_bathymetry()
+                self.redraw()
+
+        def _cells_or_smooth(self, *_):
+            """Before each drawing: close by, the cells of the bathymetry show; far off they are averaged."""
+            if self.deep_mesh:
+                c = self.plot.camera
+                half = c.parallel_scale if c.parallel_projection else c.distance * np.tan(np.radians(c.view_angle / 2))
+                smooth = self.scene.deep[0]["cell"] * self.plot.height() * self.plot.devicePixelRatioF() < 1.5 * 2 * half
+                for texture in self.deep_mesh[1:]:
+                    if texture.interpolate != smooth:
+                        texture.interpolate = smooth
+
+        def _show_bathymetry(self):
+            """Texture, colour key and message for the bathymetry of a new scene or a new file."""
+            q, why = getattr(self.scene, "deep", (None, ""))
+            self.deep_mesh = None
+            for w in (self.deep, self.relief, self.deep_key):
+                w.setVisible(bool(q))
+            if q:
+                pal = source.palette()
+                x0, y0, x1, y1 = q["box"]
+                z = -1e-4 * self.scene.size             # behind the cells
+                quad = pv.PolyData(np.array([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]), np.array([4, 0, 1, 2, 3]))
+                quad.active_texture_coordinates = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32)
+                self.deep_mesh = quad, *(pv.Texture(source.bathymetry_picture(q, lit)) for lit in (False, True))
+                for texture in self.deep_mesh[1:]:
+                    texture.interpolate = texture.mipmap = True
+                if self.opacity.value() == 100:
+                    self.opacity.setValue(70)           # let it shine through
+                self.deep.setText(f"Bathymetry: {q['name']}")
+                strip = QtGui.QImage(np.rint(pal).astype(np.uint8)[None].repeat(10, 0).tobytes(), 255, 10, 765, QtGui.QImage.Format_RGB888)
+                data = QtCore.QByteArray()
+                buffer = QtCore.QBuffer(data)
+                buffer.open(QtCore.QIODevice.WriteOnly)
+                strip.save(buffer, "PNG")
+                img = f'<img width="{{}}" height="10" src="data:image/png;base64,{bytes(data.toBase64()).decode()}">'.format(180)
+                self.deep_key.setText(f"{q['low']:.3g} {img} {q['high']:.3g} m")
+            elif why:
+                self.statusBar().showMessage(f"{source.bathymetry.name} is not shown: {why}")
 
         def _failed(self, text):
             self.statusBar().showMessage("Something went wrong")
@@ -426,9 +514,11 @@ def build_window(source=AnsysSource):
                 self.plot.enable_trackball_style()
             self.parallel.setChecked(scene.flat)
             self._projection()
+            self._show_bathymetry()
             self.redraw()
             self.view("xy" if scene.flat else "iso")
-            self.statusBar().showMessage(scene.warning() or
+            why = getattr(scene, "deep", (None, ""))[1]
+            self.statusBar().showMessage((f"{source.bathymetry.name} is not shown: {why}" if why else "") or scene.warning() or
                                          f"Click a {scene.word} to identify it".replace(
                                              "a element", "an element"))
 
@@ -608,6 +698,11 @@ def build_window(source=AnsysSource):
                 self._remove_bars()
                 self.plot.clear_actors()
                 self.actors.clear()
+                if self.deep_mesh and self.deep.isChecked():
+                    quad, texture = self.deep_mesh[0], self.deep_mesh[2 if self.relief.isChecked() else 1]
+                    a = self.plot.add_mesh(quad, texture=texture, name="bathymetry", lighting=False, pickable=False, **base)
+                    a.SetUseBounds(False)               # the view fits the grid
+                    self._cells_or_smooth()
                 bar = True
                 for n, y in enumerate(s.layers(self.selected)):
                     pd = s.polydata(y.shape, y.ids, y.source, 0 if y.shape == "faces" else lift)

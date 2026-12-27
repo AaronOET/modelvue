@@ -715,6 +715,105 @@ def test_sfmsh_openstreetmap(sf_model, tmp_path):
     assert "EPSG:999999" in osm_fit(SimpleNamespace(epsg="999999"), mid, z, w, h)[1]
 
 
+def test_raster_formats(tmp_path):
+    np = pytest.importorskip("numpy")
+    from modelvue._raster import RasterError, read_raster
+    z = np.array([[1, 2, 3], [-4, -5, -9999]], float)                    # north row first; centres x 105..125, y 205..215
+    (tmp_path / "a.asc").write_text("ncols 3\nnrows 2\nxllcorner 100\nyllcorner 200\ncellsize 10\nNODATA_value -9999\n"
+                                    + "\n".join(" ".join(map(str, r)) for r in z))
+    (tmp_path / "a.xyz").write_text("x,y,z\n" + "\n".join(f"{105 + 10 * j},{215 - 10 * i},{z[i, j]}" for i in range(2) for j in range(3)))
+    files = ["a.asc", "a.xyz"]
+    try:
+        import tifffile
+        tifffile.imwrite(tmp_path / "a.tif", z.astype("f4"), extratags=[
+            (33550, "d", 3, (10., 10., 0.), True), (33922, "d", 6, (0., 0., 0., 100., 220., 0.), True), (42113, "s", 0, "-9999", True),
+            (34735, "H", 12, (1, 1, 0, 2, 1025, 0, 1, 1, 3072, 0, 1, 3826), True)])
+        files.append("a.tif")
+        assert read_raster(tmp_path / "a.tif").crs == 3826
+    except ImportError:
+        pass
+    try:
+        import netCDF4
+        with netCDF4.Dataset(tmp_path / "a.nc", "w") as d:
+            for name, v in (("y", [205, 215]), ("x", [105, 115, 125])):
+                d.createDimension(name, len(v))
+                d.createVariable(name, "f8", (name,))[:] = v
+            v = d.createVariable("depth", "f4", ("y", "x"), fill_value=-9999.)
+            v.positive = "down"
+            v[:] = np.where(z == -9999, -9999, -z)[::-1]
+        files.append("a.nc")
+    except ImportError:
+        pass
+    for f in files:
+        r = read_raster(tmp_path / f)
+        x, y = np.array([105, 125, 110, 125, 99]), np.array([215, 215, 205, 205, 215])
+        assert np.allclose(r.sample(*r.pixels(x, y)), [1, 3, -4.5, np.nan, np.nan], equal_nan=True), f
+        assert np.allclose(r.sample(np.array([0.5]), np.array([0.5]), 2), -1.5), f        # mean of 2 x 2 cells
+    (tmp_path / "s.xyz").write_text("0 0 1\n3 1 2\n4 7 3\n9 8 4\n" + "\n".join(f"{i * 1.37} {i * i * .7} 1" for i in range(60)))
+    for f, say in (("s.xyz", "regular grid"), ("no.tif", "does not exist")):
+        with pytest.raises(RasterError, match=say):
+            read_raster(tmp_path / f)
+
+
+def test_sfmsh_bathymetry(sf_quadtree, tmp_path, monkeypatch, capsys):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("pyproj")
+    import base64
+    import gzip
+    import json
+    import re
+    import zlib
+    from modelvue import sfmsh
+    m = sfmsh.read_mesh(sf_quadtree)
+    (x0, y0), (x1, y1) = m.centroids.min(0), m.centroids.max(0)
+    f, out = tmp_path / "bathy.asc", tmp_path / "g.html"
+    n = 40                                              # west half of the grid under water; 1 m cells, wide around it
+    size = 4 * max(x1 - x0, y1 - y0) / n
+    left, low = (x0 + x1) / 2 - n / 2 * size, (y0 + y1) / 2 - n / 2 * size
+    f.write_text(f"ncols {n}\nnrows {n}\nxllcorner {left}\nyllcorner {low}\ncellsize {size}\n"
+                 + (" ".join(["-10"] * (n // 2) + ["5"] * (n // 2)) + "\n") * n)
+    args = [str(sf_quadtree), "--html", str(out), "--no-browser", "--bathy", str(f)]
+    sfmsh.main(args)
+    page = out.read_text(encoding="utf-8")
+    assert "base:'bathymetry'" in page and '<option value="bathymetry" selected>' in page and "bathy.asc: -10" in page and "@@" not in page
+    q = json.loads(re.search(r'id="zg0">(.*?)</script>', page, re.S)[1])["deep"]
+
+    def heights(q, unpack):
+        d = np.frombuffer(unpack(base64.b64decode(q["data"])), "<u2").reshape(q["h"], q["w"])
+        v = np.cumsum(d, axis=1, dtype="u2")
+        return np.where(v == 65535, np.nan, q["base"] + v * q["step"])
+    k = heights(q, zlib.decompress)
+    assert np.isclose(q["cell"], size) and q["w"] <= n and set(np.unique(k[np.isfinite(k)]).round(6)) == {-10, 5}    # the cells of the file
+    w = int(re.search(r'<img width="(\d+)"', page)[1])
+    at = (np.arange(q["w"]) + 0.5) / q["w"] * (q["box"][2] - q["box"][0]) + q["box"][0]
+    sea, land = k[:, (at > 0) & (at < w / 2 - 80)], k[:, (at > w / 2 + 80) & (at < w)]
+    inside = slice(q["h"] // 4, 3 * q["h"] // 4)                 # no value only outside the file
+    assert np.allclose(sea[inside], -10) and np.allclose(land[inside], 5)
+    capsys.readouterr()
+    sfmsh.main([*args, "--bathy-epsg", "4326"])
+    assert "does not cover the grid" in capsys.readouterr().err and "bathy.asc is not shown" in out.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit):
+        sfmsh.main([str(sf_quadtree), "--info", "--bathy", str(f)])
+    assert "--bathy goes with the window" in capsys.readouterr().err
+    opened = []
+    monkeypatch.setattr(sfmsh.viewer, "view", lambda *a: opened.append(a))
+    sfmsh.main([str(sf_quadtree), "--bathy", str(f)])
+    assert opened[0][0] == str(sf_quadtree) and opened[0][1].name == "bathy.asc"
+    # --map: relative to the origin of the grid
+    sfmsh.main([str(sf_quadtree), "--map", str(out), "--no-browser", "--bathy", str(f)])
+    page = out.read_text(encoding="utf-8")
+    q = json.loads(re.search(r"const D=(.*);\n", page)[1])["deep"]
+    assert q["low"] == -10 and q["high"] == 5 and q["box"][0] + m.x0 < x0 and q["box"][2] + m.x0 > x1
+    k = heights(q, gzip.decompress)
+    assert np.isclose(k[q["h"] // 2, q["w"] // 4], -10) and np.isclose(k[q["h"] // 2, 3 * q["w"] // 4], 5) and "function drawRelief" in page
+    assert 'id="drelief" checked' in page
+    from modelvue._relief import light
+    assert (light(np.tile([3., 2, 1, 0], (4, 1)), 1, 1) < 0.8).all()        # falls to the east: in the shade
+    assert (light(np.tile([0, .1, .2, .3], (4, 1)), 1, 1) > 1.1).all() and (light(np.zeros((3, 3)), 1, 1) == 1).all()
+    sfmsh.main([str(sf_quadtree), "--map", str(out), "--no-browser", "--bathy", str(f), "--bathy-epsg", "4326"])
+    assert "does not cover the grid" in capsys.readouterr().err and '"deep": {' not in out.read_text(encoding="utf-8")
+
+
 def test_sfmsh_ascii_rotated(sf_model, sf_asc_model):
     np = pytest.importorskip("numpy")
     from modelvue import sfmsh

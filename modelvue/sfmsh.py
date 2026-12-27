@@ -9,6 +9,7 @@ SFMSH - show the grid of a SFINCS model.
     sfmsh --info [PATH]            print size, mask, levels and cell values, no window
     sfmsh model --html             HTML report with pictures of the grid, no window
     sfmsh model --map              zoomable map of every cell in the browser, no window
+    sfmsh model --bathy bathy.tif  this bathymetry below the cells; also with --html and --map
 
 Reads sfincs.inp and the files it names: active cells and mask (binary or ASCII) of a regular grid, or a quadtree grid
 (qtrfile), rotated or not; bed level, subgrid levels (lowest, mean, highest), Manning and infiltration per cell; boundary points, discharge points,
@@ -388,15 +389,15 @@ def _pick(files):
     return [f for f in inp if f.name.lower() == "sfincs.inp"] or inp
 
 
-def render_map(mesh) -> str:
-    """Self-contained page with a zoomable map of every cell."""
+def render_map(mesh, bathymetry=None) -> str:
+    """Self-contained page with a zoomable map of every cell; bathymetry: from _gridvue.bathymetry_image()."""
     from ._sfmap import render
     fields = [("Lowest bed level in cell" if name == BED and TOP in mesh.extra else name, mesh.units.get(name, "m"), mesh.metric(name))
               for name in mesh.metrics if name != SIZE]
     grid = {"x0": mesh.x0, "y0": mesh.y0, "dx": mesh.dx, "dy": mesh.dy, "rot": mesh.rotation, "nmax": mesh.nmax, "mmax": mesh.mmax,
             "levels": mesh.levels, "epsg": mesh.epsg or "", "geo": mesh.spherical, "cells": mesh.n_cells,
             "uv": int((mesh.edges[1][:, 1] >= 0).sum())}
-    return render(mesh.title, grid, mesh.level, mesh.cell_n - 1, mesh.cell_m - 1, mesh.mask, fields, mesh.on_map)
+    return render(mesh.title, grid, mesh.level, mesh.cell_n - 1, mesh.cell_m - 1, mesh.mask, fields, mesh.on_map, bathymetry)
 
 
 viewer = Viewer("sfmsh", "SFINCS grid", read_mesh, _pick, (".inp", ".nc"),

@@ -18,6 +18,8 @@ import numpy as np
 from ._common import _blk, _e, _table, _two, h1, h2, row, strip_private
 from ._dflowfm import RAMP_BED
 from ._gridmesh import AREA, ASPECT, BED, ORTHO, SIZE, SMOOTH, SMOOTH_M, SMOOTH_N, MeshError
+from ._raster import RasterError, read_raster
+from ._relief import MAX_PIXELS, PAL, RELIEF_JS, palette, picture, steps
 from ._report import g, legend, page, png_base64, svg_bars, text_table, write_page
 from .ansmsh.projects import Item, _natural
 from .ansmsh.scenes import CELL_COLORS, FACE_COLORS, REGION_COLORS, Layer, Part, Scene
@@ -237,11 +239,12 @@ figure.mesh .zoom img{position:absolute;left:0;top:0;width:100%;height:100%;max-
   opacity:0;pointer-events:none;transition:opacity .25s;z-index:3} .zhint.on{opacity:1}
 .zmap,.zosm{position:absolute;bottom:0;z-index:2;font:11px/20px system-ui,sans-serif;color:#222;background:#fffd;padding:1px 8px;cursor:default}
 .zmap{left:0;display:flex;gap:10px;align-items:center;border-radius:0 4px 0 0} .zmap label{display:flex;gap:4px;align-items:center;cursor:pointer}
-.zmap input{margin:0} .zmap input[type=range]{width:80px} .zosm{right:0;border-radius:4px 0 0 0} .zosm a{color:#0645ad}
+.zmap input{margin:0} .zmap select{font:inherit;color:inherit;background:#fff;border:1px solid #bbb;border-radius:3px;padding:0}
+.zosm i{display:inline-block;width:140px;height:9px;margin:0 5px;vertical-align:-1px;border:1px solid #999} .zmap input[type=range]{width:80px} .zosm{right:0;border-radius:4px 0 0 0} .zosm a{color:#0645ad}
 """
-OSM_HTML = ('<div class="zmap zui"><label><input type="checkbox" checked>Map</label>'
+MAP_HTML = ('<div class="zmap zui"><label>Map <select title="Map below the cells">@@CHOICE@@</select></label>@@RELIEF@@'
             '<label>Cells <input type="range" min="0" max="100" value="70" title="Opacity of the cells"></label></div>'
-            '<div class="zosm zui" style="display:none"><span></span><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '
+            '@@SCALE@@<div class="zosm zui street" style="display:none"><span></span><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '
             '&copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> Data from '
             '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>')
 # tile.openstreetmap.org refuses pages opened from disk (they send no Referer); OpenFreeMap serves the same data without that rule
@@ -259,13 +262,14 @@ const load=id=>geo[id]||(geo[id]=(async()=>{        // cells, lines and points o
   d.pts=await Promise.all(d.pts.map(p=>ints(p,2)));
   for(const L of d.layers){L.nodes=await ints(L.nodes,1);if(L.own)L.own=await ints(L.own,1);
     if(L.size){const n=await ints(L.size,0),o=new Int32Array(n.length+1);for(let i=0;i<n.length;i++)o[i+1]=o[i]+n[i];L.off=o;}}
+  if(d.deep)await deepen(d.deep);
   d.vals=d.vals.map(v=>({b:v}));
   return d;})());
 const values=async(d,i)=>{if(i<0)return null;const v=d.vals[i];if(!v.a)v.a=new Uint8Array(await inflate(v.b));return v.a;};
 
 // OpenStreetMap below the cells, drawn by one hidden MapLibre map for all pictures.  d.osm holds polynomials between picture
 // pixels and Web Mercator, so that the map can be laid under the grid in the coordinates of the model.
-const MAP={on:true,cells:.7,bad:false},boxes=[];
+const MAP={base:'@@BASE@@',cells:.7,bad:false,relief:true},boxes=[];
 const poly=(c,u,v)=>{let t=0,k=0;for(let i=0;i<=3;i++)for(let j=0;i+j<=3;j++)t+=c[k++]*u**i*v**j;return t;};
 let map=null,busy=null,guard=0;const queue=[];
 const fail=()=>{MAP.bad=true;queue.length=0;busy=null;boxes.forEach(b=>b.note());};
@@ -281,6 +285,12 @@ const next=()=>{clearTimeout(guard);busy=queue.pop()||null;if(busy){guard=setTim
 const ask=job=>{for(let i=queue.length;i--;)if(queue[i].box===job.box)queue.splice(i,1);               // the newest view goes first
   queue.push(job);ready().then(()=>{if(!busy||busy.box===job.box)next();}).catch(e=>{console.warn('modelvue map:',e);fail();});};
 // Map of one view.  aim: turn and size the hidden map to cover it; put: copy it to the picture in patches, each at its place in the model
+// Bathymetry of the user, a picture in the page: d.deep.box is its place in picture pixels
+@@RELIEF@@
+async function deepen(q){q.map=makeRelief(q,new Uint16Array(await inflate(q.data)));q.data=null;}
+function deepDraw(cv,q,W,H,s,x,y,v){const r=window.devicePixelRatio||1,k=s*v.fit*r,b=q.box;
+  cv.width=Math.max(1,Math.round(W*r));cv.height=Math.max(1,Math.round(H*r));
+  drawRelief(q.map,cv,(x+s*v.ox)*r+k*b[0],(y+s*v.oy)*r+k*b[1],k*(b[2]-b[0])/q.w,k*(b[3]-b[1])/q.h,MAP.relief);}
 function mapJob(box,cv,o,W,H,s,x,y,v,pw,ph,fresh,placed){
   const r=window.devicePixelRatio||1;
   const world=(X,Y)=>{const a=(((X-x)/s-v.ox)/v.fit)/pw-.5,b=(((Y-y)/s-v.oy)/v.fit)/ph-.5;return[o.c[0]+o.r*poly(o.to[0],a,b),o.c[1]+o.r*poly(o.to[1],a,b)];};
@@ -353,15 +363,20 @@ document.querySelectorAll('.zoom').forEach(box=>{
   const pw=+img.getAttribute('width'),ph=+img.getAttribute('height');
   let s=1,x=0,y=0,drag=null,timer,later,d=null,vals=null,done=null,shown=null;const pts=new Map();
   const view=()=>{const W=box.clientWidth,H=box.clientHeight,fit=Math.min(W/pw,H/ph);return{W,H,fit,ox:(W-pw*fit)/2,oy:(H-ph*fit)/2};};
-  const osm=()=>MAP.on&&d&&d.osm;
+  // this picture's map: the choice made, or the streets where it has no bathymetry
+  const base=()=>!d||MAP.base==='none'?'':MAP.base==='bathymetry'&&d.deep?'bathymetry':d.osm?'streets':'';
+  const osm=()=>base()==='streets';
   const tiles=()=>{const v=view();if(!done||!v.W||!osm())return;note();if(MAP.bad)return;const now=done;
     ask(mapJob(box,mv,d.osm,v.W,v.H,now.s,now.x,now.y,v,pw,ph,()=>done===now&&osm(),()=>{shown=now;const k=s/now.s;mv.style.transform=`translate(${x-k*now.x}px,${y-k*now.y}px) scale(${k})`;}));};
   const note=()=>{box.querySelectorAll('.zosm span').forEach(e=>e.textContent=MAP.bad?'The map could not be loaded. ':'');};
-  const draw=()=>{const v=view();if(!d||!v.W)return;const m=osm();
+  const draw=()=>{const v=view();if(!d||!v.W)return;const m=base();
     mv.style.display=m?'block':'none';img.style.visibility=m?'hidden':'';
-    box.querySelectorAll('.zosm').forEach(e=>e.style.display=m?'':'none');
+    box.querySelectorAll('.zosm').forEach(e=>e.style.display=m&&e.classList.contains(m==='streets'?'street':'deep')?'':'none');
+    const pick=box.querySelector('.zmap select');if(pick)pick.value=m||'none';
+    box.querySelectorAll('.zmap .relief').forEach(e=>e.style.display=m==='bathymetry'?'':'none');
     if(!m&&s*v.fit*(window.devicePixelRatio||1)<1.05){done=null;cv.style.display='none';return;}       // the picture itself is sharp enough
-    paint(cv,d,vals,v.W,v.H,s,x,y,v,m?MAP.cells:0);done={s,x,y};cv.style.transform='';cv.style.display='block';if(m)tiles();};
+    paint(cv,d,vals,v.W,v.H,s,x,y,v,m?MAP.cells:0);done={s,x,y};cv.style.transform='';cv.style.display='block';
+    if(m==='bathymetry'){deepDraw(mv,d.deep,v.W,v.H,s,x,y,v);mv.style.transform='';shown=done;}else if(m)tiles();};
   boxes.push({draw,note});
   const show=()=>{const v=view();if(!v.W)return;
     s=Math.min(MAX,Math.max(1,s));x=Math.min(0,Math.max(v.W-v.W*s,x));y=Math.min(0,Math.max(v.H-v.H*s,y));
@@ -390,9 +405,9 @@ document.querySelectorAll('.zoom').forEach(box=>{
   box.querySelectorAll('.zbar button').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.z;
     if(k==='in')at(1.6,...mid());else if(k==='out')at(1/1.6,...mid());else if(k==='fit'){s=1;x=y=0;show();}
     else if(document.fullscreenElement)document.exitFullscreen();else box.requestFullscreen&&box.requestFullscreen();}));
-  box.querySelectorAll('.zmap input').forEach(e=>e.addEventListener('input',()=>{           // one setting for all pictures
-    if(e.type==='checkbox')MAP.on=e.checked;else MAP.cells=Math.max(.01,+e.value/100);
-    document.querySelectorAll('.zmap input').forEach(o=>{if(o.type==='checkbox')o.checked=MAP.on;else{o.value=e.type==='range'?e.value:o.value;o.disabled=!MAP.on;}});
+  box.querySelectorAll('.zmap input,.zmap select').forEach(e=>e.addEventListener('input',()=>{           // one setting for all pictures
+    if(e.tagName==='SELECT')MAP.base=e.value;else if(e.type==='checkbox')MAP.relief=e.checked;else MAP.cells=Math.max(.01,+e.value/100);
+    document.querySelectorAll('.zmap input').forEach(o=>{if(o.type==='checkbox'){o.checked=MAP.relief;return;}o.value=Math.round(100*MAP.cells);o.disabled=MAP.base==='none';});
     boxes.forEach(b=>b.draw());}));
   box.addEventListener('fullscreenchange',()=>{s=1;x=y=0;show();});
   new ResizeObserver(show).observe(box);
@@ -402,7 +417,7 @@ document.querySelectorAll('.zoom').forEach(box=>{
       {rootMargin:'300px'}).observe(box);
   show();});
 })();
-</script>""".replace("@@FIX@@", str(FIX)).replace("@@LIB@@", MAP_LIB).replace("@@SRI@@", MAP_SRI).replace("@@STYLE@@", MAP_STYLE)
+</script>""".replace("@@FIX@@", str(FIX)).replace("@@RELIEF@@", RELIEF_JS).replace("@@LIB@@", MAP_LIB).replace("@@SRI@@", MAP_SRI).replace("@@STYLE@@", MAP_STYLE)
 
 
 def _ints(a, step=0):
@@ -417,15 +432,19 @@ def _bytes(a):
     return base64.b64encode(zlib.compress(np.asarray(a, np.uint8).tobytes(), 6)).decode("ascii")
 
 
+def _epsg(mesh):
+    try:
+        return int(float(getattr(mesh, "epsg", None) or 0)) or (4326 if getattr(mesh, "spherical", False) else 0)
+    except ValueError:
+        return 0
+
+
 def osm_fit(mesh, mid, z, w, h):
     """-> (what the page needs to lay OpenStreetMap under a w x h picture, or None; why not).
 
     x = mid + (p - w / 2) / z is the model position of a picture pixel.  The projection is sent as cubic polynomials both
     ways between the picture and Web Mercator (the world being 0..1): exact to far below a pixel for a model area."""
-    try:
-        epsg = int(float(getattr(mesh, "epsg", None) or 0)) or (4326 if getattr(mesh, "spherical", False) else 0)
-    except ValueError:
-        epsg = 0
+    epsg = _epsg(mesh)
     if not epsg:
         return None, "the model gives no EPSG code"
     try:
@@ -458,7 +477,124 @@ def osm_fit(mesh, mid, z, w, h):
     return {"c": c, "r": r, "to": to.T.tolist(), "from": back.T.tolist()}, ""
 
 
-def vector_scene(scene, w, h, width=900, max_height=640):
+def bathymetry_image(raster, mesh, lo, hi, room=1.0, most=MAX_PIXELS):
+    """-> (the part of a Raster on and around the model area lo..hi, as colour numbers from the top row down, or None; why not).
+
+    These are the cells of the file itself when it is in the coordinates of the model and not larger than ``most`` cells in all;
+    otherwise it is resampled to those coordinates, as fine as the file allows.
+    room: how much more than the area in the shape of a wide or high screen is wanted."""
+    epsg, crs = _epsg(mesh), raster.crs
+    turn = None
+    if crs and epsg and str(crs) != str(epsg):
+        try:
+            from pyproj import CRS, Transformer
+            from pyproj.exceptions import ProjError
+        except ImportError:
+            return None, "converting its coordinates needs pyproj (pip install pyproj)"
+        try:
+            if not CRS.from_user_input(crs).equals(CRS.from_epsg(epsg), ignore_axis_order=True):
+                turn = Transformer.from_crs(epsg, crs, always_xy=True)
+        except ProjError as e:
+            return None, f"its coordinates cannot be converted ({e})"
+
+    def pixels(ax, ay):
+        x, y = np.meshgrid(ax, ay)
+        if turn:
+            x, y = turn.transform(x, y)
+        col, row = raster.pixels(x, y)
+        ok = np.isfinite(col) & np.isfinite(row)
+        return np.where(ok, col, -9e9), np.where(ok, row, -9e9)
+    lo, hi = np.asarray(lo, float)[:2], np.asarray(hi, float)[:2]
+    (mx, my), (w, h) = (lo + hi) / 2, np.maximum(hi - lo, 1e-9 * max(*(hi - lo), 1e-9))
+    wide, tall = room * max(w, 2.0 * h), room * max(h, w / 1.5)
+    ax, ay = np.linspace(mx - wide / 2, mx + wide / 2, 401), np.linspace(my + tall / 2, my - tall / 2, 401)
+    col, row = pixels(ax, ay)
+    ny, nx = raster.z.shape
+    seen = (col >= -0.5) & (col <= nx - 0.5) & (row >= -0.5) & (row <= ny - 0.5)
+    if not seen[np.ix_((ay >= lo[1]) & (ay <= hi[1]), (ax >= lo[0]) & (ax <= hi[0]))].any():
+        return None, "it does not cover the grid" + ("" if crs else "; the file does not give its coordinate system, "
+                                                     "so that of the model was assumed (--bathy-epsg sets it)")
+    i, j = np.flatnonzero(seen.any(1)), np.flatnonzero(seen.any(0))
+    y1, y0, x0, x1 = ay[max(i[0] - 1, 0)], ay[min(i[-1] + 1, 400)], ax[max(j[0] - 1, 0)], ax[min(j[-1] + 1, 400)]
+    a, b, c, d, e, f = raster.affine
+    if turn is None and b == d == 0:                                        # its own cells, if they are not too many
+        i, j = (np.sort(np.rint(v).astype(int)) for v in raster.pixels(np.array([x0, x1]), np.array([y0, y1])))
+        i, j = np.clip(i + (0, 1), 0, raster.z.shape[1]), np.clip(j + (0, 1), 0, raster.z.shape[0])
+        v = raster.z[j[0]:j[1], i[0]:i[1]][::1 if e < 0 else -1, ::1 if a > 0 else -1]
+        if min(v.shape) > 1 and v.size <= most:
+            x0, x1 = sorted(c + a * (i - 0.5))
+            y0, y1 = sorted(f + e * (j - 0.5))
+            return _bathymetry(raster.name, mesh, v, x0, y0, x1, y1)
+    side, pair = max(x1 - x0, y1 - y0), seen[:, 1:] & seen[:, :-1]
+    n = 1                                                                   # cells of the file along the long side
+    if pair.any():
+        n += int(np.hypot(*(np.diff(v, axis=1)[pair].mean() for v in (col, row))) / (ax[1] - ax[0]) * side)
+    t = max(side / max(300, n), np.sqrt((x1 - x0) * (y1 - y0) / most))
+    nx, ny = max(2, int(np.ceil((x1 - x0) / t))), max(2, int(np.ceil((y1 - y0) / t)))
+    # the conversion is smooth: interpolated between the 401 x 401 points above, which is exact without one
+    u = np.clip((x0 + (np.arange(nx) + 0.5) * (x1 - x0) / nx - ax[0]) / (ax[1] - ax[0]), 0, 400)
+    a = np.minimum(u.astype(int), 399)
+    col, row = (c[:, a] * (1 - (u - a)) + c[:, a + 1] * (u - a) for c in (col, row))
+    u = np.clip((ay[0] - y1 + (np.arange(ny) + 0.5) * (y1 - y0) / ny) / (ay[0] - ay[1]), 0, 400)
+    a = np.minimum(u.astype(int), 399)
+    v, some = np.empty((ny, nx), np.float32), max(1, 1_000_000 // nx)
+    for k in range(0, ny, some):                                            # in strips: less memory
+        b, f = a[k:k + some], (u - a)[k:k + some, None]
+        v[k:k + some] = raster.sample(*(c[b] * (1 - f) + c[b + 1] * f for c in (col, row)), n * t / side)
+    return _bathymetry(raster.name, mesh, v, x0, y0, x1, y1)
+
+
+def _bathymetry(name, mesh, v, x0, y0, x1, y1):
+    ok = np.isfinite(v)
+    if not ok.any():
+        return None, "it has no values around the grid"
+    low, high = (float(q) for q in np.percentile(v[ok], (2, 98)))
+    if not high > low:
+        low, high = float(v[ok].min()) - 0.5, float(v[ok].max()) + 0.5
+    digits = 3 - int(np.floor(np.log10(high - low)))                     # no -0.0000165 beside 147
+    low, high = round(low, digits) + 0.0, round(high, digits) + 0.0
+    metres = np.array([1.0, 1.0])
+    if getattr(mesh, "spherical", False):
+        metres = 111320.0 * np.array([np.cos(np.radians(np.clip((y0 + y1) / 2, -89, 89))), 1.0])
+    return {"box": [float(q) for q in (x0, y0, x1, y1)], "z": v, "cell": float(x1 - x0) / v.shape[1], "res": [float(q) for q in metres * ((x1 - x0) / v.shape[1], (y1 - y0) / v.shape[0])],
+            "name": name, "low": low, "high": high}, ""
+
+
+def bathymetry_page(q, pack):
+    """A bathymetry_image() for the script of a page; pack(array of <u2) -> text."""
+    data, base, step = steps(q["z"])
+    return {**{k: v for k, v in q.items() if k != "z"}, "w": data.shape[1], "h": data.shape[0], "base": base, "step": step,
+            "pal": PAL, "data": pack(data)}
+
+
+def bathymetry_fit(raster, mesh, mid, z, w, h, most=MAX_PIXELS):
+    """bathymetry_image() for a w x h picture of the report, placed in its pixels and packed."""
+    half = np.array([w, h]) / 2 / z
+    q, why = bathymetry_image(raster, mesh, mid[:2] - half, mid[:2] + half, most=most)
+    if q:
+        (x0, y0, x1, y1), q = q["box"], bathymetry_page(q, lambda a: base64.b64encode(zlib.compress(a.tobytes(), 6)).decode("ascii"))
+        box = [(x0 - mid[0]) * z + w / 2, h / 2 - (y1 - mid[1]) * z, (x1 - mid[0]) * z + w / 2, h / 2 - (y0 - mid[1]) * z]
+        q["box"] = [round(float(v), 3) for v in box]
+    return q, why
+
+
+def map_html(vec, start):
+    """Choice of map, opacity of the cells and the source of the map, for one picture."""
+    q = vec["deep"]
+    if not vec["osm"] and not q:
+        return ""
+    scale = ""
+    if q:
+        stops = ",".join(PAL[int(round(t * 254 / 12))] for t in range(13))
+        scale = (f'<div class="zosm zui deep" style="display:none">{_e(q["name"])}: {g(q["low"], 3)}'
+                 f'<i style="background:linear-gradient(90deg,{stops})"></i>{g(q["high"], 3)} m</div>')
+    names = (["streets"] if vec["osm"] else []) + (["bathymetry"] if q else []) + ["none"]
+    choice = "".join(f'<option value="{k}"{" selected" if k == start else ""}>{k.capitalize()}</option>' for k in names)
+    relief = '<label class="relief"><input type="checkbox" checked>Relief shading</label>' if q else ""
+    return MAP_HTML.replace("@@CHOICE@@", choice).replace("@@RELIEF@@", relief).replace("@@SCALE@@", scale)
+
+
+def vector_scene(scene, w, h, width=900, max_height=640, bathymetry=None, most=MAX_PIXELS):
     """What draw() puts in a w x h picture, as cells, lines and points in picture pixels, for the browser to draw at any zoom."""
     lo, hi = scene.bounds
     span = np.maximum(hi - lo, 1e-9 * (scene.size or 1.0))
@@ -487,7 +623,8 @@ def vector_scene(scene, w, h, width=900, max_height=640):
             layer.update(size=_ints(size), nodes=_ints(nodes, 1), own=None if own is None else _ints(own, 1))
         layers.append(layer)
     osm, why = osm_fit(scene.mesh, mid, z, w, h)
-    return {"pts": pts, "layers": layers, "vals": [], "osm": osm, "why": why}
+    deep, dry = bathymetry_fit(bathymetry, scene.mesh, mid, z, w, h, most) if bathymetry else (None, "")
+    return {"pts": pts, "layers": layers, "vals": [], "osm": osm, "why": why, "deep": deep, "dry": dry}
 
 
 class Viewer:
@@ -498,6 +635,7 @@ class Viewer:
         self.tool, self.app, self.read_mesh, self.pick = tool, title, read, pick
         self.suffixes, self.about, self.path_help, self.quality_note = suffixes, about, path_help, quality_note
         self.values_title, self.render_map = values_title, render_map      # render_map(mesh) -> page, for --map
+        self.bathymetry = None  # Raster below the cells of the window
         self.zoom = zoom        # HTML pictures one can zoom and drag, drawn again by the browser at each zoom
         # what the window asks for
         self.errors = (MeshError, ValueError, KeyError, IndexError)
@@ -635,7 +773,7 @@ class Viewer:
             print(f"  ! {w}")
 
     # ---- HTML ----------------------------------------------------------
-    def _pictures(self, c, si=0):
+    def _pictures(self, c, si=0, bathymetry=None, most=MAX_PIXELS):
         from .ansmsh.picture import draw
         try:
             scene = c["_scene"] if "_scene" in c else self.open_scene(c["path"])
@@ -650,11 +788,11 @@ class Viewer:
                    f'src="data:image/png;base64,{png_base64(w, h, raw)}">')
             if self.zoom:
                 if not vec:
-                    vec.update(vector_scene(scene, w, h))
+                    vec.update(vector_scene(scene, w, h, bathymetry=bathymetry, most=most))
                 if values is not None:
                     vec["vals"].append(_bytes(values))
                 img = (f'<div class="zoom" data-g="zg{si}" data-v="{len(vec["vals"]) - 1 if values is not None else -1}" '
-                       f'style="width:{w}px;aspect-ratio:{w}/{h}">{img}<canvas class="map"></canvas><canvas class="cells"></canvas>{OSM_HTML if vec["osm"] else ""}<div class="zbar zui">'
+                       f'style="width:{w}px;aspect-ratio:{w}/{h}">{img}<canvas class="map"></canvas><canvas class="cells"></canvas>{map_html(vec, "bathymetry" if bathymetry else "streets")}<div class="zbar zui">'
                        '<span>100%</span><button type="button" data-z="in" title="Zoom in">+</button>'
                        '<button type="button" data-z="out" title="Zoom out">&minus;</button>'
                        '<button type="button" data-z="fit" title="Show all (or double click to zoom in, shift + double click to zoom out)">&#8634;</button>'
@@ -680,13 +818,16 @@ class Viewer:
             at, rgb = np.array([s[0] for s in RAMP_BED]), np.array([s[1] for s in RAMP_BED], float)
             ramp = np.column_stack([np.interp(np.arange(255) / 254, at, rgb[:, k]) for k in range(3)])
             vec["pal"] = ["#%02x%02x%02x" % tuple(int(round(v)) for v in c_) for c_ in ramp] + ["#e1e1e1"]
-            why = vec.pop("why")
+            why, dry = vec.pop("why"), vec.pop("dry")
+            if dry:
+                c["_dry"] = dry
+                out += f'<p class="warn">{_e(bathymetry.name)} is not shown: {_e(dry)}.</p>'
             if why:
                 out += f'<p class="muted">No OpenStreetMap background: {_e(why)}.</p>'
             out += f'<script type="application/json" id="zg{si}">{json.dumps(vec, separators=(",", ":"))}</script>'
         return out
 
-    def _mesh_html(self, c, si):
+    def _mesh_html(self, c, si, bathymetry=None, most=MAX_PIXELS):
         present, out = [], []
 
         def add(bid, title, body, note=""):
@@ -703,7 +844,7 @@ class Viewer:
         pairs += [("Bed level from", c["bed_source"]), *c["layers"].items(), ("Saved", c["modified"])]
         add("sum", "Summary", '<div class="stats">' + "".join(f'<div class="stat"><b>{_e(v)}</b><span>{_e(k)}</span></div>' for v, k in tiles)
             + "</div>" + _two([(k, v) for k, v in pairs if v]))
-        add("pic", "Pictures", self._pictures(c, si))
+        add("pic", "Pictures", self._pictures(c, si, bathymetry, most))
         add("parts", "On the map", _table(["Group", "Name", "Type", "Count"], [[_e(p["group"]), _e(p["name"]), _e(p["type"]), f"{p['count']:,}"]
                                                                                 for p in c["parts"]]), str(len(c["parts"])))
         if c["quality"]:
@@ -715,14 +856,17 @@ class Viewer:
             add("quality", self.values_title, body + (f'<p class="muted">{_e(self.quality_note)}</p>' if self.quality_note else ""))
         return "".join(out), present
 
-    def render_html(self, cfg) -> str:
+    def render_html(self, cfg, bathymetry=None) -> str:
+        """bathymetry: file (or a Raster) to lay below the cells, for a viewer with zoom."""
+        if bathymetry is not None and not hasattr(bathymetry, "sample"):
+            bathymetry = read_raster(bathymetry)
         nav, body = [], []
         for i, c in enumerate(cfg["meshes"]):
             badge = f'<span class="badge">{_e(c["program"])}</span>' if "program" in c else '<span class="badge w">not read</span>'
             sec = f'<section id="m{i}"><h2>{_e(c["name"])} {badge}</h2><p class="muted"><code>{_e(c["path"])}</code></p>'
             if c["warnings"]:
                 sec += '<ul class="warns">' + "".join(f"<li>{_e(w)}</li>" for w in c["warnings"]) + "</ul>"
-            h, present = self._mesh_html(c, i) if "error" not in c else ("", [])
+            h, present = self._mesh_html(c, i, bathymetry, MAX_PIXELS // len(cfg["meshes"])) if "error" not in c else ("", [])
             body.append(sec + h + "</section>")
             nav.append(f'<a href="#m{i}"><b>{_e(c["name"])}</b></a>')
             nav += [f'<a class="sub" href="#{b}">{_e(t)}</a>' for b, t in present]
@@ -731,29 +875,46 @@ class Viewer:
         one = cfg["meshes"][0] if len(cfg["meshes"]) == 1 else None
         sub = f"{one['elements']:,} cells, {one['nodes']:,} nodes" if one else f"{len(cfg['meshes'])} grids"
         if self.zoom:
-            body.append(ZOOM_JS)
+            body.append(ZOOM_JS.replace("@@BASE@@", "bathymetry" if bathymetry else "streets"))
         return page(self.app, self.tool, one["name"] if one else cfg["name"], sub, nav, body, cfg["root"], CSS + (ZOOM_CSS if self.zoom else ""))
 
-    def write_html(self, cfg, out: Path, open_browser=True):
-        return write_page(self.render_html(cfg), out, open_browser)
+    def write_html(self, cfg, out: Path, open_browser=True, bathymetry=None):
+        return write_page(self.render_html(cfg, bathymetry), out, open_browser)
 
     def default_html(self, root) -> Path:
         """<name>_grid.html beside the model, or in the folder."""
         root = Path(root)
         return root / f"{root.name}_grid.html" if root.is_dir() else root.with_name(f"{root.stem}_grid.html")
 
-    def write_map(self, cfg, out="", open_browser=True):
-        """Zoomable map of one grid (default file: <name>_mesh.html beside it)."""
+    def write_map(self, cfg, out="", open_browser=True, bathymetry=None):
+        """Zoomable map of one grid (default file: <name>_mesh.html beside it), over a bathymetry file or Raster."""
         c = cfg["meshes"][0]
         if len(cfg["meshes"]) > 1:
             sys.exit(f"--map shows one grid and {len(cfg['meshes'])} were found. Choose one with --mesh NAME, e.g. --mesh \"{c['name']}\"")
         path = Path(c["path"])
-        html = self.render_map(c["_scene"].mesh)
+        extra = {}
+        if bathymetry is not None:
+            raster = bathymetry if hasattr(bathymetry, "sample") else read_raster(bathymetry)
+            extra["bathymetry"], why = self.underlay(c["_scene"], raster)
+            if why:
+                print(f"Bathymetry not shown for {c['name']}: {why}", file=sys.stderr)
+        html = self.render_map(c["_scene"].mesh, **extra)
         return write_page(html, Path(out) if out else path.with_name(f"{path.stem}_mesh.html"), open_browser)
 
     # ---- window and command line ----------------------------------------
-    def view(self, path="."):
-        """Open the interactive window; returns when it is closed."""
+    read_bathymetry, bathymetry_picture, palette = staticmethod(read_raster), staticmethod(picture), staticmethod(palette)
+
+    def underlay(self, scene, raster):
+        """-> (bathymetry_image() with room around the grid, or None; why not), for the window and --map."""
+        return bathymetry_image(raster, scene.mesh, *scene.bounds, room=1.3)
+
+    def view(self, path=".", bathymetry=None):
+        """Open the interactive window, over a bathymetry file or Raster if given; returns when it is closed."""
+        if bathymetry is not None:
+            if not self.zoom:
+                raise ValueError(f"{self.tool} shows no bathymetry")
+            bathymetry = bathymetry if hasattr(bathymetry, "sample") else read_raster(bathymetry)
+        self.bathymetry = bathymetry
         try:
             from .ansmsh.window import run
             return run(path, self)
@@ -777,23 +938,39 @@ class Viewer:
             ap.add_argument("--map", nargs="?", const="", metavar="FILE",
                             help="write a zoomable map of every cell and open it in the browser, instead of the window "
                                  "(default file: <name>_mesh.html beside the model)")
+        if self.zoom:
+            ap.add_argument("--bathy", metavar="FILE", help="lay this bathymetry below the cells, in the window, --html or --map "
+                            "(GeoTIFF, ESRI ASCII grid, NetCDF or regular XYZ; elevations in m, positive up)")
+            ap.add_argument("--bathy-epsg", type=int, metavar="CODE",
+                            help="coordinate system of the bathymetry when the file does not give it (default: that of the model)")
         ap.add_argument("--no-browser", action="store_true", help=f"with --html{' or --map' if self.render_map else ''}, write the page but don't open it")
         a = ap.parse_args(argv)
-        to_map = getattr(a, "map", None)
+        to_map, bathymetry = getattr(a, "map", None), getattr(a, "bathy", None)
+        if bathymetry:
+            if a.html is None and to_map is None and (a.info or a.all or a.only or a.json):
+                ap.error("--bathy goes with the window, --html or --map")
+            try:
+                bathymetry = read_raster(bathymetry, a.bathy_epsg)
+            except RasterError as e:
+                sys.exit(f"Bathymetry: {e}")
         if not (a.info or a.all or a.only or a.json or a.html is not None or to_map is not None):
             if not Path(a.path).exists():
                 ap.error(f"{a.path} does not exist")
-            return self.view(a.path)
+            return self.view(a.path, bathymetry) if bathymetry else self.view(a.path)
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(errors="replace")        # names and units on a non-Unicode console
         cfg = self.build_config(a.path, a.only)
         if to_map is not None:
-            self.write_map(cfg, to_map, open_browser=not a.no_browser)
+            self.write_map(cfg, to_map, open_browser=not a.no_browser, bathymetry=bathymetry)
         if a.html is None:
             if to_map is None or a.info or a.all:
                 self.show(cfg, a.all)
         else:
-            self.write_html(cfg, Path(a.html) if a.html else self.default_html(cfg["root"]), open_browser=not a.no_browser)
+            self.write_html(cfg, Path(a.html) if a.html else self.default_html(cfg["root"]), open_browser=not a.no_browser,
+                            bathymetry=bathymetry)
+            for c in cfg["meshes"]:
+                if "_dry" in c:
+                    print(f"Bathymetry not shown for {c['name']}: {c['_dry']}", file=sys.stderr)
         if a.json:
             Path(a.json).write_text(json.dumps(strip_private(cfg), indent=2, default=str), encoding="utf-8")
             print(f"Configuration written to {a.json}")

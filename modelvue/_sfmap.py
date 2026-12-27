@@ -10,19 +10,26 @@ import json
 
 import numpy as np
 
+from ._relief import RELIEF_JS
+
 
 def _pack(a, kind):
     return base64.b64encode(gzip.compress(np.asarray(a).astype(kind).tobytes(), 9, mtime=0)).decode()
 
 
-def render(name, grid, level, n, m, mask, fields, on_map) -> str:
+def render(name, grid, level, n, m, mask, fields, on_map, deep=None) -> str:
     """``level``, ``n``, ``m`` count from 0; ``fields``: (label, unit, values); ``on_map``: (key, label, kind, colour, items)."""
     data = {"name": name, "grid": grid, "cells": [_pack(level, "u1"), _pack(n, "<i4"), _pack(m, "<i4"), _pack(mask, "u1")],
             "fields": [{"label": label, "unit": unit, "data": _pack(np.round(v, 4), "<f4")} for label, unit, v in fields],
             "layers": [{"key": key, "label": label, "kind": kind, "color": color,
                         "items": [{"name": t, "xy": [[float(x), float(y)] for x, y in xy]} for t, xy in items]}
                        for key, label, kind, color, items in on_map]}
-    return PAGE.replace("/*DATA*/null", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"), 1)
+    if deep:                            # bathymetry below the cells, from _gridvue.bathymetry_image()
+        from ._gridvue import bathymetry_page
+        x0, y0, x1, y1 = deep["box"]
+        data["deep"] = {**bathymetry_page(deep, lambda a: _pack(a, "<u2")),
+                        "box": [x0 - grid["x0"], y0 - grid["y0"], x1 - grid["x0"], y1 - grid["y0"]]}
+    return PAGE.replace("/*RELIEF*/", RELIEF_JS if deep else "", 1).replace("/*DATA*/null", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"), 1)
 
 
 PAGE = r'''<!DOCTYPE html>
@@ -68,6 +75,12 @@ table{border-collapse:collapse;width:100%;font-size:13px} td{padding:2px 0;verti
   <div class="row"><input id="lo" type="number" step="any" aria-label="Lowest colour value"><span class="muted" id="unit" style="text-align:center"></span><input id="hi" type="number" step="any" aria-label="Highest colour value"></div>
   <div class="row"><button id="rview" type="button">Fit to view</button><button id="rfull" type="button">Whole model</button></div>
   <div class="muted">These buttons span the middle 96% of values.</div></div>
+ <div id="deep" hidden><h2>Bathymetry</h2>
+  <label class="chk"><input type="checkbox" id="dshow" checked><span id="dname" style="overflow-wrap:anywhere"></span></label>
+  <label class="chk"><input type="checkbox" id="drelief" checked>Relief shading</label>
+  <canvas id="dramp" width="255" height="1" style="width:100%;height:12px;border-radius:3px;display:block;margin-top:6px"></canvas>
+  <div class="muted" style="position:relative;height:1.5em"><span id="dlo"></span><span id="dhi" style="position:absolute;right:0"></span></div>
+  <label class="row muted"><span style="flex:none">Opacity of the cells</span><input id="dcells" type="range" min="0" max="100" value="70"></label></div>
  <h2>Selected cell</h2><div id="sel"></div>
  <h2>Layers</h2>
  <label class="chk"><input type="checkbox" id="mesh" checked>Mesh lines</label>
@@ -84,6 +97,7 @@ table{border-collapse:collapse;width:100%;font-size:13px} td{padding:2px 0;verti
  <div id="foot"><span id="barl"></span><div id="bar"></div><div id="hint" class="muted"></div></div><div id="tip"></div></div>
 <script>
 const D=/*DATA*/null;
+/*RELIEF*/
 (async()=>{
 const $=i=>document.getElementById(i),G=D.grid,{mmax:M,nmax:N,dx,dy}=G,U=G.geo?'°':'m';
 const MASK={1:['Active','#c3c9d3','#4b5563'],2:['Water level boundary','#eb6834','#d95926'],3:['Outflow boundary','#2a78d6','#3987e5'],4:['Wave maker','#eda100','#c98500'],5:['Downstream boundary','#1baf7a','#199e70'],6:['Neumann boundary','#e87ba4','#d55181']};
@@ -124,6 +138,23 @@ function vis(L){const c=[[0,0],[W,0],[0,H],[W,H]].map(p=>w2c(...s2w(...p))),x=c.
 function range(view){if(!F)return;const v=[];for(let k=0;k<K;k++){if(view){const p=w2s(...mid(k));if(p[0]<0||p[1]<0||p[0]>W||p[1]>H)continue}const q=F.a[k];if(q===q)v.push(q)}
  if(!v.length)return;const t=Float32Array.from(v).sort();lo=+t[Math.floor((t.length-1)*.02)].toFixed(3);hi=+t[Math.ceil((t.length-1)*.98)].toFixed(3);if(hi<=lo)hi=lo+.001;$('lo').value=lo;$('hi').value=+hi.toFixed(3);paint()}
 
+/* bathymetry below the cells, drawn again for each view; while moving, the last view over a coarse picture of it all */
+let deep=null,far={},view=null,sharp=0;const alpha=()=>deep&&$('dshow').checked?$('dcells').value/100:1;
+if(D.deep){const q=D.deep;deep=makeRelief(q,new Uint16Array(await unpack(q.data)));q.data=null;
+ const r=$('dramp').getContext('2d'),b=r.createImageData(255,1);deep.pal.forEach((v,k)=>b.data.set([...v,255],4*k));r.putImageData(b,0,0);
+ const say=v=>+v.toPrecision(3)+'';$('deep').hidden=false;$('dname').textContent=q.name+(G.geo?'':` (${say(q.res[0])} m)`);$('dlo').textContent=say(q.low);$('dhi').textContent=say(q.high)+' m';
+ $('drelief').onchange=()=>draw();
+ $('dshow').onchange=()=>{$('dcells').disabled=$('drelief').disabled=!$('dshow').checked;draw()};$('dcells').oninput=()=>draw()}
+function underlay(){const q=D.deep,[x0,y0,x1,y1]=q.box,lit=$('drelief').checked,key=[cx,cy,s,W,H,dpr,lit].join();
+ if(!far[lit]){const e=far[lit]=document.createElement('canvas'),k=Math.min(1,900/Math.max(q.w,q.h));e.width=Math.ceil(q.w*k);e.height=Math.ceil(q.h*k);drawRelief(deep,e,0,0,e.width/q.w,e.height/q.h,lit)}
+ const still=view&&view.key===key;if(!view||!still&&!moving){const e=view?view.e:document.createElement('canvas');e.width=cv.width;e.height=cv.height;
+  const[a,b]=w2s(x0,y1),k=s*dpr;drawRelief(deep,e,a*dpr,b*dpr,k*(x1-x0)/q.w,k*(y1-y0)/q.h,lit);view={e,key,cx,cy,s,W,H,lit}}
+ if(view.key!==key){const[a,b]=w2s(x0,y1),[c,d]=w2s(x1,y0);g.imageSmoothingEnabled=true;g.drawImage(far[lit],a,b,c-a,d-b);
+  if(view.lit===lit){const k=s/view.s,[u,v]=w2s(view.cx,view.cy);g.drawImage(view.e,u-k*view.W/2,v-k*view.H/2,k*view.W,k*view.H)}}
+ else{g.setTransform(1,0,0,1,0,0);g.drawImage(view.e,0,0);g.setTransform(dpr,0,0,dpr,0,0)}}
+/* the view moves: draw() settles 120 ms after the last change of it */
+let moving=false,last='';function settle(){const k=[cx,cy,s].join();if(!deep||k===last)return;const first=!last;last=k;if(first)return;moving=true;clearTimeout(sharp);sharp=setTimeout(()=>{moving=false;draw()},120)}
+
 /* edge of the active area, in units of the finest cells */
 const edge=new Path2D();
 for(let i=0;i<=FF.M;i++)for(let j=0,a=-1;j<=FF.N;j++){const e=j<FF.N&&act(i-1,j)!==act(i,j);if(e&&a<0)a=j;if(!e&&a>=0){edge.moveTo(i,a);edge.lineTo(i,j);a=-1}}
@@ -131,10 +162,13 @@ for(let j=0;j<=FF.N;j++)for(let i=0,a=-1;i<=FF.M;i++){const e=i<FF.M&&act(i,j-1)
 
 const on={};let sel=null,raf=0;const draw=()=>{raf=raf||requestAnimationFrame(render)};
 const fmt=(v,d=3)=>v!==v?'no data':v.toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:0});
-function render(){raf=0;const px=cellpx(),screen=()=>g.setTransform(dpr,0,0,dpr,0,0),[ox,oy]=w2s(0,0);
+function render(){raf=0;settle();const px=cellpx(),screen=()=>g.setTransform(dpr,0,0,dpr,0,0),[ox,oy]=w2s(0,0);
  const cells=L=>{const q=dpr*s/L.f;g.setTransform(dx*co*q,-dx*si*q,-dy*si*q,-dy*co*q,dpr*ox,dpr*oy)};
  screen();g.clearRect(0,0,W,H);let lines=true;
+ if(deep&&$('dshow').checked)underlay();
+ g.globalAlpha=alpha();
  for(const L of LV){cells(L);g.imageSmoothingEnabled=px/L.f*dpr<1;g.drawImage(L.img,0,0)}
+ g.globalAlpha=1;
  for(const L of LV){const p=px/L.f;if(!L.n)continue;if(p<4){lines=false;continue}if(!$('mesh').checked)continue;const[a,b,c,d]=vis(L);cells(L);g.beginPath();
   for(let i=a;i<=c;i++)for(let j=b,q=-1;j<=d;j++){const e=j<d&&(at(L,i-1,j)||at(L,i,j));if(e&&q<0)q=j;if(!e&&q>=0){g.moveTo(i,q);g.lineTo(i,j);q=-1}}
   for(let j=b;j<=d;j++)for(let i=a,q=-1;i<=c;i++){const e=i<c&&(at(L,i,j-1)||at(L,i,j));if(e&&q<0)q=i;if(!e&&q>=0){g.moveTo(q,j);g.lineTo(i,j);q=-1}}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modelvue"
-version = "0.9.1"
+version = "0.9.2"
 authors = [
     { name = "aaronchh", email = "aaronhsu219@gmail.com" },
 ]
@@ -24,9 +24,9 @@ fast = ["numpy>=1.20.0"]
 netcdf4 = ["numpy>=1.20.0", "netCDF4>=1.6.0"]
 hdf = ["h5py>=3.0"]                     # rasvue: 2D mesh and plan results HDF
 ansmsh = ["numpy>=1.20.0", "h5py>=3.0", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]   # incl. the window
-mesh = ["numpy>=1.20.0", "netCDF4>=1.6.0", "pyproj>=3.0", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]   # d3d4msh, dfm12msh, dfm23msh, sfmsh, incl. the window
+mesh = ["numpy>=1.20.0", "netCDF4>=1.6.0", "pyproj>=3.0", "tifffile", "imagecodecs", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]   # d3d4msh, dfm12msh, dfm23msh, sfmsh, incl. the window
 modflow = ["flopy>=3.3", "numpy>=1.20.0", "matplotlib"]
-all = ["numpy>=1.20.0", "netCDF4>=1.6.0", "pyproj>=3.0", "flopy>=3.3", "matplotlib", "h5py>=3.0", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]
+all = ["numpy>=1.20.0", "netCDF4>=1.6.0", "pyproj>=3.0", "tifffile", "imagecodecs", "flopy>=3.3", "matplotlib", "h5py>=3.0", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]
 dev = ["pytest", "ruff"]
 
 [tool.setuptools.packages.find]

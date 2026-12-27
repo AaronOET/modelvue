@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.2] - 2026-12-27
+
+### Added
+
+- `sfmsh --bathy FILE`: your own bathymetry below the cells, with a colour scale and relief shading that can be switched off and detail that follows the zoom down to the cells of the file, in the window (also File > Open bathymetry), `--html` and `--map`, from a GeoTIFF, ESRI ASCII grid, NetCDF or regular XYZ file. It is converted to the coordinates of the model (`--bathy-epsg` for a file that does not give its own) and stored in the pages, so they need no connection. Each picture of `--html` has a choice of Streets, Bathymetry or None instead of the on/off switch for the map. GeoTIFF needs `tifffile` (now in the `mesh` and `all` extras, with `imagecodecs`).
+
+---
+
 ## [0.9.1] - 2026-12-27
 
 ### Added
