@@ -53,6 +53,7 @@ class Scene:
     zero_to_one: tuple = ()         # metrics on a fixed 0..1 scale
     best_high: tuple = ()           # metrics where a large value is good
     has_midside = False
+    pick_points = False             # points answer to a click
     unit = ""
 
     def __init__(self, mesh, groups):
@@ -121,6 +122,9 @@ class Scene:
 
     def metric_title(self, name):
         return name
+
+    def cmap(self, name):
+        return "viridis" if name in self.best_high else "viridis_r"
 
     def arrays(self, shape, source=""):
         """(points, offsets, nodes) that the ids of a layer refer to."""

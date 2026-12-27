@@ -208,6 +208,58 @@ TOOL_DESCRIPTIONS = {
             ansmsh folder --mesh clamper --all # print some meshes in full
             ansmsh FFF.msh --html
     """,
+    'd3d4msh': """
+        View the grid of a Delft3D 4 (Delft3D-FLOW) model.
+
+        Opens an interactive window; --info prints the details instead.
+        Reads the .mdf and the files it names: curvilinear grid (.grd), depth
+        (.dep), open boundaries, dry points, thin dams, observation points,
+        cross sections and discharges; or a .grd alone. Shows the size, bed
+        level and grid quality (orthogonality, M- and N-smoothness, aspect
+        ratio); the HTML report adds pictures. Cells have their (M,N) numbers.
+        Needs numpy; the window needs pip install "modelvue[mesh]".
+
+        Examples:
+            d3d4msh                            # window on the current folder
+            d3d4msh 001.mdf
+            d3d4msh --info 001.mdf             # print, no window
+            d3d4msh 001.mdf --html
+    """,
+    'dfm12msh': """
+        View the grid of a Delft3D FM 1D2D model.
+
+        Opens an interactive window; --info prints the details instead.
+        Reads the .mdu and its net file (UGRID, or written before UGRID): 2D
+        cells, 1D network and calculation points, 1D2D links, structures,
+        cross sections, laterals, open boundaries, thin dams, fixed weirs and
+        observation points; or a net file alone. Shows bed level and grid
+        quality (orthogonality, smoothness, aspect ratio).
+        Needs numpy (netCDF4 for NetCDF-4 files); the window needs
+        pip install "modelvue[mesh]".
+
+        Examples:
+            dfm12msh project_folder
+            dfm12msh Project.dsproj
+            dfm12msh --info FlowFM.mdu         # print, no window
+            dfm12msh FlowFM_net.nc --html
+    """,
+    'dfm23msh': """
+        View the grid of a Delft3D FM 2D or 3D model.
+
+        Opens an interactive window; --info prints the details instead.
+        Reads the .mdu and its net file (UGRID, or written before UGRID): 2D
+        cells, open boundaries, structures, thin dams, fixed weirs, dry areas,
+        observation points and cross sections; or a net file alone. Shows bed
+        level and grid quality. The layers of a 3D model are listed, not drawn.
+        Needs numpy (netCDF4 for NetCDF-4 files); the window needs
+        pip install "modelvue[mesh]".
+
+        Examples:
+            dfm23msh project_folder
+            dfm23msh Project.dsproj
+            dfm23msh --info FlowFM.mdu --all   # with the quality distribution
+            dfm23msh FlowFM.mdu --html
+    """,
 }
 
 GENERAL = """

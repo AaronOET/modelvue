@@ -1,4 +1,4 @@
-"""The mesh window (``ansmsh [PATH]``).  Needs pyvista, pyvistaqt, qtpy and a Qt binding."""
+"""The mesh window (``ansmsh [PATH]``, also d3d4msh, dfm12msh and dfm23msh).  Needs pyvista, pyvistaqt, qtpy and a Qt binding."""
 from __future__ import annotations
 
 import ctypes
@@ -16,6 +16,21 @@ FILTER = ("Projects and meshes (*.wbpj *.msh *.cas *.gz *.h5 *.dat *.inp *.cdb);
 SELECTED = "#ff00b8"
 
 
+class AnsysSource:
+    """Where the window gets its files and scenes; modelvue._gridvue.Viewer offers the same for the Delft3D grids."""
+    filter = FILTER
+    errors = MeshError
+    open_scene = staticmethod(open_scene)
+
+    @staticmethod
+    def is_project(path):
+        return Path(path).suffix.lower() == ".wbpj"
+
+    @staticmethod
+    def listing(path):
+        return projects.scan(path) if Path(path).is_dir() else projects.project(path)
+
+
 # ======================================================================
 # window
 # ======================================================================
@@ -29,7 +44,7 @@ def _use_windows_icu():
             pass                        # older Windows has none; Qt then brings its own
 
 
-def build_window():
+def build_window(source=AnsysSource):
     _use_windows_icu()
     import pyvista as pv
     from pyvistaqt import QtInteractor
@@ -48,7 +63,7 @@ def build_window():
         def run(self):
             try:
                 self.done.emit(self.fn())
-            except (*MeshError, OSError, EOFError) as e:
+            except (*source.errors, OSError, EOFError) as e:
                 self.failed.emit(str(e))
             except MemoryError:
                 self.failed.emit("There is not enough memory for this mesh.")
@@ -239,11 +254,10 @@ def build_window():
             return w
 
         def set_root(self, root, open_first=False):
-            """List a folder or one .wbpj."""
+            """List a folder or one project."""
             self.root = Path(root)
             self.statusBar().showMessage(f"Looking for projects in {root} ...")
-            fn = projects.scan if self.root.is_dir() else projects.project
-            self._work(lambda r=self.root: (r, fn(r), open_first), self._listed, self._failed)
+            self._work(lambda r=self.root: (r, source.listing(r), open_first), self._listed, self._failed)
 
         def refresh(self):
             if self.root:
@@ -327,16 +341,16 @@ def build_window():
         def ask_open(self):
             start = self.path or self.root or Path.cwd()
             path, _ = QtWidgets.QFileDialog.getOpenFileName(
-                self, "Open", str(start if start.is_dir() else start.parent), FILTER)
+                self, "Open", str(start if start.is_dir() else start.parent), source.filter)
             if path:
                 self.open(path)
 
         def open(self, path):
-            """A folder, a .wbpj or a mesh file."""
+            """A folder, a project or a mesh file."""
             path = Path(path)
             if path.is_dir():
                 self.set_root(path)
-            elif path.suffix.lower() == ".wbpj":
+            elif source.is_project(path):
                 self.set_root(path, open_first=True)
             else:
                 self.load(path)
@@ -353,7 +367,7 @@ def build_window():
             self._mark_open()
             self.statusBar().showMessage(f"Reading {path} ...")
             self.options.setEnabled(False)
-            self.loader = self._work(lambda: open_scene(path), self._loaded, self._load_failed)
+            self.loader = self._work(lambda: source.open_scene(path), self._loaded, self._load_failed)
 
         def _failed(self, text):
             self.statusBar().showMessage("Something went wrong")
@@ -602,7 +616,7 @@ def build_window():
                               color=SELECTED if hit else s.parts[y.key].color)
                     if y.shape == "points":
                         kw.update(style="points", point_size=9, render_points_as_spheres=True,
-                                  opacity=1.0, pickable=False)
+                                  opacity=1.0, pickable=s.pick_points)
                     elif y.shape == "lines":
                         kw.update(line_width=6 if hit else 3, opacity=1.0, lighting=False)
                     else:
@@ -614,7 +628,7 @@ def build_window():
                             pd.cell_data["value"] = values[y.owners]
                             del kw["color"]
                             kw.update(scalars="value", clim=clim, show_scalar_bar=bar,
-                                      cmap="viridis" if metric in s.best_high else "viridis_r",
+                                      cmap=s.cmap(metric),
                                       scalar_bar_args=dict(
                                           title=s.metric_title(metric), color="#20262c",
                                           vertical=True, height=0.5, width=0.08, position_x=0.86,
@@ -709,15 +723,15 @@ def build_window():
     return Window
 
 
-def run(path):
-    """Open the window on a folder, a .wbpj or a mesh file; returns when it is closed."""
-    window_class = build_window()       # first: raises ImportError when a package is missing
+def run(path, source=AnsysSource):
+    """Open the window on a folder, a project or a mesh file; returns when it is closed."""
+    window_class = build_window(source)       # first: raises ImportError when a package is missing
     from qtpy import QtWidgets
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
     window = window_class()
     window.show()
     path = Path(path).absolute()
     window.open(path)
-    if path.is_file() and path.suffix.lower() != ".wbpj":
+    if path.is_file() and not source.is_project(path):
         window.set_root(path.parent)
     return app.exec()

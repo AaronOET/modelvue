@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- `d3d4msh`: grid of a Delft3D 4 (Delft3D-FLOW) model (`.mdf`, or a `.grd` alone) - bed level, open boundaries, dry points, thin dams, observation points, cross sections, discharges, and grid quality (orthogonality, M- / N-smoothness, aspect ratio).
+- `dfm12msh`: grid of a Delft3D FM 1D2D model (`.mdu`, `.dsproj`, `_net.nc`) - 2D cells, 1D network, 1D2D links, structures and cross sections on branches, boundaries, laterals, and grid quality.
+- `dfm23msh`: grid of a Delft3D FM 2D / 3D model - 2D cells, boundaries, structures, thin dams, fixed weirs, dry areas, observation points, layers (listed) and grid quality.
+- All three open the interactive window of `ansmsh`; `--info` prints instead, and `--html` writes a report with pictures. Install with `pip install "modelvue[mesh]"`.
+- `modelvue` detects Delft3D 4 models (`.mdf`), RGFGRID grids (`.grd`) and Delft3D FM net files (`_net.nc`); a grid file next to a model is taken as an input of that model.
+
+---
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

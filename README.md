@@ -9,6 +9,7 @@ their configuration, in the terminal or as a self-contained HTML report.
 pip install -e .
 pip install -e ".[modflow]"    # + flopy, numpy, matplotlib for flovue
 pip install -e ".[ansmsh]"     # + numpy, h5py, and pyvista / PySide6 for the ansmsh window
+pip install -e ".[mesh]"       # + numpy, netCDF4, pyvista / PySide6 for d3d4msh, dfm12msh, dfm23msh
 pip install -e ".[all]"        # + netCDF4 for NetCDF-4 map / his / xboutput files
 ```
 
@@ -29,9 +30,12 @@ library (classic NetCDF-3 files are read by a built-in reader); numpy makes them
 - **ofvue**: Configuration of an OpenFOAM case, telling OpenFOAM.org from OpenFOAM.com: mesh, fields and BCs, numerics, results, logs
 - **sfvue**: Configuration of a SFINCS model: grid and mask, inputs and forcing, structures, map / his results, run log
 - **ansmsh**: Meshes of ANSYS Fluent and Workbench (Mechanical) projects: zones, loads, quality, pictures, 3D window
+- **d3d4msh**: Grid of a Delft3D 4 model: bed level, boundaries, dams, observation points, grid quality, window
+- **dfm12msh**: Grid of a Delft3D FM 1D2D model: 2D cells, 1D network, 1D2D links, structures, grid quality, window
+- **dfm23msh**: Grid of a Delft3D FM 2D/3D model: cells, boundaries, structures, weirs, layers, grid quality, window
 - **modelvue**: Detect the model type of a file or folder and run the matching tool
 
-Every tool prints to the terminal by default, except `ansmsh`, which opens a window (`--info` prints). `--html [FILE]` writes an HTML report instead
+Every tool prints to the terminal by default, except the mesh viewers (`ansmsh`, `d3d4msh`, `dfm12msh`, `dfm23msh`), which open a window (`--info` prints). `--html [FILE]` writes an HTML report instead
 and opens it in the browser (`--no-browser` to skip that); `--json FILE` also dumps the
 configuration to JSON.
 
@@ -310,6 +314,50 @@ The readers can be used in scripts:
 from modelvue.ansmsh import read_mesh
 m = read_mesh("FFF.msh")
 q = m.metric("Orthogonal quality")     # one value per cell
+```
+
+### d3d4msh, dfm12msh, dfm23msh
+
+Grids of Delft3D models, in the same window as `ansmsh`. Delft3D is not needed, and models are
+never changed.
+
+| Tool | Model | Files |
+|---|---|---|
+| `d3d4msh` | Delft3D 4 (Delft3D-FLOW) | `.mdf`, or a `.grd` alone |
+| `dfm12msh` | Delft3D FM 1D2D | `.dsproj`, `.mdu`, or a `_net.nc` / `_map.nc` alone |
+| `dfm23msh` | Delft3D FM 2D / 3D | the same |
+
+They show the cells, bed level, open boundaries, structures, thin dams and observation points.
+`d3d4msh` adds dry points, discharges and the (M,N) number of each cell; `dfm12msh` the 1D
+network, its calculation points, the 1D2D links, and what lies on the branches; `dfm23msh` fixed
+weirs, dry areas and the layers of a 3D model (listed, not drawn: the grid is the same in every
+layer).
+
+Grid quality per cell, with the advised values of the Deltares manuals:
+
+- Orthogonality, 0 is best. Delft3D 4: cosine of the angle between the two grid directions at the
+  cell centre (advised 0.02 or lower). Delft3D FM: cosine of the angle between an edge and the line
+  through the circumcentres beside it (advised 0.01 or lower).
+- Smoothness, 1 is best. Delft3D 4: length ratio of adjacent cells, in M and in N (advised 1.2 or
+  lower). Delft3D FM: area ratio of adjacent cells.
+- Aspect ratio, cell size and cell area.
+
+```bash
+d3d4msh                                # window on the current folder
+d3d4msh 001.mdf                        # one model
+dfm12msh Project.dsproj
+dfm23msh --info FlowFM.mdu             # print the details, no window
+dfm23msh FlowFM.mdu --all              # with every part and the quality distribution
+dfm12msh FlowFM_net.nc --html          # HTML report, no window
+```
+
+The window needs `pip install "modelvue[mesh]"`; the rest needs only numpy, and netCDF4 for
+NetCDF-4 files. In scripts:
+
+```python
+from modelvue.dfm23msh import read_mesh
+m = read_mesh("FlowFM.mdu")
+q = m.metric("Orthogonality")          # one value per cell
 ```
 
 ## Python API

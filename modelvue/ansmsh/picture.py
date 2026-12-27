@@ -56,7 +56,7 @@ class Canvas:
         self.rgb[at] = rgb[ok][order] if rgb.ndim == 2 else rgb
 
     def faces(self, p, size, nodes, color):
-        """p: projected points; polygons as sizes and nodes."""
+        """p: projected points; polygons as sizes and nodes; color is one for all, or RGB rows."""
         first = np.cumsum(size) - size
         # flat shading, from the area vector of each polygon
         nxt = np.arange(len(nodes)) + 1
@@ -68,7 +68,7 @@ class Canvas:
             shade = np.ones(len(size))
         else:
             shade = 0.5 + 0.5 * np.abs(normal @ LIGHT) / np.where(length == 0, 1, length)
-        rgb = np.minimum(shade[:, None] * _rgb(color), 255)
+        rgb = np.minimum(shade[:, None] * (_rgb(color) if isinstance(color, str) else color), 255)
 
         k, face = _spans(np.ones(len(size), np.int64), size - 2)            # triangle fan
         tri = np.stack([nodes[first[face]], nodes[first[face] + k], nodes[first[face] + k + 1]], axis=1)
@@ -164,8 +164,10 @@ class Canvas:
         return rows.tobytes(), w, h
 
 
-def draw(scene, width=900, max_height=640):
-    """-> (raw PNG rows, width, height, keys of the parts drawn) of what the scene now shows."""
+def draw(scene, width=900, max_height=640, colors=None):
+    """-> (raw PNG rows, width, height, keys of the parts drawn) of what the scene now shows.
+
+    ``colors``: RGB (0-255) per element, instead of the colours of the parts."""
     canvas = Canvas(scene, width, max_height)
     seen = []
     projected = {}
@@ -188,9 +190,12 @@ def draw(scene, width=900, max_height=640):
             a = np.flatnonzero(~last)
             canvas.lines(p[nodes[a]], p[nodes[a + 1]], color)
         else:
+            if colors is not None and y.owners is not None:
+                color = colors[y.owners]
             ok = size >= 3
             if not ok.all():
                 nodes, size = nodes[np.repeat(ok, size)], size[ok]
+                color = color if isinstance(color, str) else color[ok]
             if len(size):
                 canvas.faces(p, size, nodes, color)
     return (*canvas.finish(), seen)

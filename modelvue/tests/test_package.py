@@ -452,3 +452,195 @@ def test_ansmsh_opens_window_by_default(fluent_msh, monkeypatch, capsys):
     assert len(opened) == 2
     with pytest.raises(SystemExit):
         ansmsh.main(["no_such_file.msh"])
+
+
+# --------------------------------------------------------------------------- Delft3D grids
+GRID_TOOLS = ["d3d4msh", "dfm12msh", "dfm23msh"]
+
+
+def _parts(c):
+    return {p["name"]: (p["group"], p["type"], p["count"]) for p in c["parts"]}
+
+
+def _feature(mesh, name):
+    return next(f for f in mesh.features if f.name == name)
+
+
+def test_d3d4msh(d3d4_model, tmp_path, capsys):
+    np = pytest.importorskip("numpy")
+    from modelvue import d3d4msh
+    assert detect(d3d4_model) == detect(d3d4_model.parent) == detect(d3d4_model.parent / "a.grd") == "d3d4msh"
+    cfg = modelvue.load(d3d4_model)
+    c = cfg["meshes"][0]
+    assert (c["elements"], c["nodes"], c["shapes"]) == (11, 19, {"quadrilateral": 11})     # 4 x 3 cells, one without a corner
+    assert c["facts"]["Grid points"] == "5 x 4 (M x N)" and c["facts"]["MNKmax"] == "6 x 5 x 3"
+    assert c["layers"] == {"Layers": "3 sigma layers", "Thickness, surface to bed (%)": "20, 30, 50"}
+    parts = _parts(c)
+    assert parts["Dry points"] == ("Cells", "dry", 2) and parts["Grid cells"][2] == 9
+    assert parts["West"] == ("Open boundaries", "water level, time series", 2)
+    assert parts["East side"] == ("Open boundaries", "velocity, harmonic", 3)
+    assert parts["Thin dams"][2] == 3 and parts["Cross sections"][2] == 1 and parts["Observation points"][2] == 1
+    assert len(c["warnings"]) == 2 and "'Lost'" in c["warnings"][0] and "outside" in c["warnings"][1]
+
+    m = d3d4msh.read_mesh(d3d4_model)
+    first = int(m.number[2, 2])
+    assert m.cell_name(first) == "cell (2,2)" and m.bed[first] == -3                        # mean of 2, 3, 3, 4
+    assert np.allclose(m.centroids[first], [10, 5])
+    assert _feature(m, "West").segments.tolist() == [[[0, 0], [10, 10]], [[10, 10], [20, 20]]]
+    assert _feature(m, "East side").segments[0].tolist() == [[50, 0], [60, 10]]
+    assert _feature(m, "Thin dams").segments[2].tolist() == [[20, 10], [30, 10]]             # V: the north side of cell (3,2)
+    assert _feature(m, "Thin dams").label(2) == "(3,2) V"
+    assert np.allclose(m.metric("Orthogonality"), 2 ** -0.5)
+    assert np.allclose(m.metric("Cell area"), np.where(m.cell_m == 5, 200, 100))
+    assert np.allclose(m.metric("M-smoothness"), np.where(m.cell_m >= 4, 2, 1)) and np.allclose(m.metric("N-smoothness"), 1)
+    q = {x["name"]: x for x in c["quality"]}
+    assert q["Orthogonality"]["above"] == 11 and q["Orthogonality"]["advised"] == 0.02
+
+    modelvue.show(cfg, full=True)
+    assert "East side" in capsys.readouterr().out
+    html = modelvue.report(cfg, tmp_path / "g.html").read_text(encoding="utf-8")
+    assert html.count("data:image/png;base64,") == 2                    # grid and bed level; all angles are alike
+    json.dumps(d3d4msh.viewer and {k: v for k, v in c.items() if not k.startswith("_")})      # plain numbers only
+    alone = modelvue.load(d3d4_model.parent / "a.grd")["meshes"][0]
+    assert alone["elements"] == 11 and "Bed level (m)" not in {x["name"] for x in alone["quality"]}
+
+
+def test_dfm12msh(dfm_1d2d, tmp_path, capsys):
+    np = pytest.importorskip("numpy")
+    from modelvue import dfm12msh
+    cfg = modelvue.load(dfm_1d2d, tool="dfm12msh")
+    c = cfg["meshes"][0]
+    assert (c["elements"], c["nodes"], c["edges"]) == (5, 9, 13) and c["shapes"] == {"triangle": 2, "quadrilateral": 3}
+    parts = _parts(c)
+    assert parts["Branches"][2] == 1 and parts["1D mesh nodes"][2] == 3
+    assert parts["left"][1] == "water level, salinitybnd" and parts["1D nodes, discharge"][2] == 1
+    assert {"Laterals", "Weirs on branches", "Cross section locations", "Observation points"} <= parts.keys()
+    assert sum(p["count"] for p in c["parts"] if p["group"] == "1D2D links") == 2
+    assert any("1 cross section locations name a branch" in w for w in c["warnings"])
+
+    m = dfm12msh.read_mesh(dfm_1d2d)
+    # chainages count along a branch that is given as 80 m but drawn as 40 m
+    assert _feature(m, "1D mesh nodes").points.tolist() == [[-10, 0], [-10, 20], [10, 20]]
+    assert _feature(m, "Weirs on branches").points.tolist() == [[0, 20]] and _feature(m, "Laterals").points.tolist() == [[-10, 10]]
+    assert np.allclose(_feature(m, "Embedded / internal").segments, [[[-10, 0], [5, 5]]])
+    assert np.allclose(_feature(m, "Lateral").segments, [[[10, 20], [5, 15]]])
+    assert m.bed[0] == -4.5                                             # edges have -1.5, -3.5, -4.5, -2.5: the lowest counts
+
+    modelvue.show(cfg)
+    assert "1D2D links" in capsys.readouterr().out
+    html = modelvue.report(cfg, tmp_path / "g.html", ).read_text(encoding="utf-8")
+    assert "Bed level (m)" in html and "1D2D links" in html
+    folder = dfm12msh.build_config(str(tmp_path / "p12"))
+    assert [x["name"] for x in folder["meshes"]] == ["P.dsproj / FlowFM / FlowFM.mdu"]       # the net is part of the model
+
+
+def test_dfm23msh(dfm_2d3d, dfm_1d2d, capsys):
+    pytest.importorskip("numpy")
+    from modelvue import dfm23msh
+    c = dfm23msh.build_config(str(dfm_2d3d))["meshes"][0]
+    assert c["elements"] == 5 and c["layers"]["Layers"] == "3D, 4 layers" and c["warnings"] == []
+    dfm23msh.main([str(dfm_2d3d), "--info"])
+    assert "DELFT3D FM 2D/3D GRID" in capsys.readouterr().out
+    c = dfm23msh.build_config(str(dfm_1d2d))["meshes"][0]               # a 1D network is mentioned, not drawn
+    assert "Branches" not in _parts(c) and "dfm12msh" in c["warnings"][0]
+
+
+def test_net_without_faces(tmp_path):
+    np = pytest.importorskip("numpy")
+    from modelvue.tests.conftest import _nc3, _ugrid
+    from modelvue import dfm23msh
+    a, b, old = (tmp_path / f"{k}_net.nc" for k in "abc")
+    _ugrid(a)
+    _ugrid(b, faces=False)                                              # cells are found from the edges
+    full, found = dfm23msh.read_mesh(a), dfm23msh.read_mesh(b)
+    assert found.shape_counts() == full.shape_counts()
+    assert sorted(map(tuple, found.centroids.round(6))) == sorted(map(tuple, full.centroids.round(6)))
+    ends, _, _ = full.edges
+    _nc3(old, [("n", 9), ("l", len(ends)), ("two", 2)],                 # before UGRID
+         [("NetNode_x", ["n"], "f", full.xy[:, 0].tolist(), {}), ("NetNode_y", ["n"], "f", full.xy[:, 1].tolist(), {}),
+          ("NetNode_z", ["n"], "f", [-2.0] * 9, {}), ("NetLink", ["l", "two"], "i", (ends + 1).ravel().tolist(), {})])
+    m = dfm23msh.read_mesh(old)
+    assert m.n_cells == 5 and np.allclose(m.bed, -2)
+    assert detect(old) == "dfm23msh"
+
+
+def test_unstructured_quality():
+    np = pytest.importorskip("numpy")
+    from modelvue._gridmesh import GridMesh
+    h = 3 ** 0.5 / 2
+    # equilateral triangles: circumcentres are straight across every edge
+    m = GridMesh("x", "x", "x", [(0, 0), (1, 0), (0.5, h), (1.5, h)], [0, 3, 6], [0, 1, 2, 1, 3, 2])
+    assert np.allclose(m.circumcentres[0], [0.5, h / 3]) and np.allclose(m.metric("Orthogonality"), 0, atol=1e-12)
+    assert np.allclose(m.metric("Smoothness"), 1) and np.allclose(m.metric("Cell area"), h / 2)
+    # two parallelograms leaning 60 degrees: the shared edge and the line between the centres meet at 60 degrees
+    m = GridMesh("x", "x", "x", [(0, 0), (1, 0), (2, 0), (0.5, h), (1.5, h), (2.5, h)], [0, 4, 8], [0, 1, 4, 3, 1, 2, 5, 4])
+    assert np.allclose(m.metric("Orthogonality"), 0.5)
+    # an obtuse triangle keeps its centre inside, on the long edge
+    m = GridMesh("x", "x", "x", [(0, 0), (4, 0), (2, 0.5)], [0, 3], [0, 1, 2])
+    assert np.allclose(m.circumcentres[0], [2, 0], atol=1e-12) and np.isnan(m.metric("Smoothness")).all()
+    # one degree at 60 north is half as wide as at the equator
+    m = GridMesh("x", "x", "x", [(0, 60), (0.001, 60), (0.001, 60.001), (0, 60.001)], [0, 4], [0, 1, 2, 3])
+    m.spherical = True
+    assert m.metric("Aspect ratio")[0] == pytest.approx(2, rel=1e-3) and m.metric("Cell size")[0] == pytest.approx(78.7, rel=1e-3)
+
+
+def test_grid_scene(dfm_1d2d):
+    np = pytest.importorskip("numpy")
+    from modelvue import dfm12msh
+    s = dfm12msh.open_scene(dfm_1d2d)
+    layers = {y.key: y for y in s.layers()}
+    assert len(layers[("cells", 0)].ids) == 5 and any(y.shape == "points" for y in layers.values())
+    s.cut = (0, 10.0, False)
+    kept = next(y for y in s.layers() if y.key == ("cells", 0))
+    assert len(kept.ids) == 2                                           # whole cells, left of x = 10
+    s.cut = None
+    s.range = ("Cell area", 90, 110)
+    assert s.kept().sum() == 3
+    cell, text = s.describe(layers[("cells", 0)], 0, np.array([5.0, 5.0, 0]))
+    assert cell == 0 and "cell 1" in text and "bed level (m) -4.5" in text
+    obs = next(i for i, f in enumerate(s.mesh.features) if f.name == "Observation points")
+    cell, text = s.describe(layers[("feature", obs)], 1, np.array([15.0, 5.0, 0]))
+    assert cell is None and "gauge 2" in text
+
+    from modelvue.ansmsh.picture import draw
+    s.range = None
+    raw, w, h, _ = draw(s, 300, 300)
+    img = np.frombuffer(raw, np.uint8).reshape(h, 1 + 4 * w)[:, 1:].reshape(h, w, 4)
+    k = next(i for i, f in enumerate(s.mesh.features) if f.name == "Weirs on branches")
+    color = [int(s.parts[("feature", k)].color[j:j + 2], 16) for j in (1, 3, 5)]
+    assert (np.abs(img[:, :, :3].astype(int) - color).max(2) < 6).any()     # a point on a branch is drawn over it
+
+
+@pytest.mark.parametrize("tool", GRID_TOOLS)
+def test_grid_tools_open_window_by_default(tool, tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    mod = importlib.import_module(f"modelvue.{tool}")
+    opened = []
+    monkeypatch.setattr(mod.viewer, "view", opened.append)
+    mod.main([])
+    mod.main([str(tmp_path)])
+    assert opened == [".", str(tmp_path)]
+    with pytest.raises(SystemExit):
+        mod.main(["no_such_file.mdu"])
+    with pytest.raises(SystemExit, match="No .*grids found"):
+        mod.main([str(tmp_path), "--info"])
+
+
+def test_grid_files_are_inputs(dfm_1d2d, dfm_2d3d, xbeach_case, d3d4_model, tmp_path):
+    # a model keeps its own tool; its grid files do not make the folder ambiguous
+    assert detect(dfm_1d2d.parent) == "dfmvue" and detect(dfm_2d3d.parent) == "dfmvue23"
+    assert detect(dfm_1d2d.with_name("FlowFM_net.nc")) == "dfm12msh"
+    (xbeach_case / "delft.grd").write_bytes((d3d4_model.parent / "a.grd").read_bytes())
+    assert detect(xbeach_case) == "xbvue"
+
+
+def test_grid_errors(d3d4_model, tmp_path):
+    pytest.importorskip("numpy")
+    from modelvue import d3d4msh, dfm23msh
+    (d3d4_model.parent / "a.grd").unlink()
+    with pytest.raises(SystemExit, match="grid file 'a.grd' not found"):
+        d3d4msh.main([str(d3d4_model), "--info"])
+    bad = tmp_path / "bad_net.nc"
+    bad.write_bytes(b"nothing")
+    with pytest.raises(SystemExit, match="could not be read"):
+        dfm23msh.main([str(bad), "--info"])

@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modelvue"
-version = "0.6.0"
+version = "0.7.0"
 authors = [
     { name = "aaronchh", email = "aaronhsu219@gmail.com" },
 ]
-description = "Show the configuration of hydraulic and hydrological models (Delft3D FM, EPANET, SWMM, MODFLOW, XBeach, HEC-RAS, HEC-HMS, FLOW-3D, OpenFOAM, SFINCS) and ANSYS meshes"
+description = "Show the configuration of hydraulic and hydrological models (Delft3D FM, EPANET, SWMM, MODFLOW, XBeach, HEC-RAS, HEC-HMS, FLOW-3D, OpenFOAM, SFINCS) and view ANSYS, Delft3D 4 and Delft3D FM meshes"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
-# dfmvue, dfmvue23, epanetvue, swmmvue, xbvue, rasvue, hmsvue, f3dvue, ofvue and sfvue need only the standard library (sfvue reads NetCDF-4 files with netCDF4); ansmsh needs numpy
+# dfmvue, dfmvue23, epanetvue, swmmvue, xbvue, rasvue, hmsvue, f3dvue, ofvue and sfvue need only the standard library (sfvue reads NetCDF-4 files with netCDF4); ansmsh, d3d4msh, dfm12msh and dfm23msh need numpy
 dependencies = []
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -24,6 +24,7 @@ fast = ["numpy>=1.20.0"]
 netcdf4 = ["numpy>=1.20.0", "netCDF4>=1.6.0"]
 hdf = ["h5py>=3.0"]                     # rasvue: 2D mesh and plan results HDF
 ansmsh = ["numpy>=1.20.0", "h5py>=3.0", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]   # incl. the window
+mesh = ["numpy>=1.20.0", "netCDF4>=1.6.0", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]   # d3d4msh, dfm12msh, dfm23msh, incl. the window
 modflow = ["flopy>=3.3", "numpy>=1.20.0", "matplotlib"]
 all = ["numpy>=1.20.0", "netCDF4>=1.6.0", "flopy>=3.3", "matplotlib", "h5py>=3.0", "pyvista>=0.43", "pyvistaqt>=0.11", "PySide6", "qtpy"]
 dev = ["pytest", "ruff"]
@@ -49,6 +50,9 @@ f3dvue = "modelvue.f3dvue:main"
 ofvue = "modelvue.ofvue:main"
 sfvue = "modelvue.sfvue:main"
 ansmsh = "modelvue.ansmsh:main"
+d3d4msh = "modelvue.d3d4msh:main"
+dfm12msh = "modelvue.dfm12msh:main"
+dfm23msh = "modelvue.dfm23msh:main"
 
 [tool.pytest.ini_options]
 testpaths = ["modelvue/tests"]

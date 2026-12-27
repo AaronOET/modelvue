@@ -1,0 +1,473 @@
+"""Viewer of horizontal model grids behind d3d4msh, dfm12msh and dfm23msh: scene, terminal, HTML report, window, command line.
+
+The window and the still pictures are those of ansmsh; a tool only brings its reader.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from ._common import _blk, _e, _table, _two, h1, h2, row, strip_private
+from ._dflowfm import RAMP_BED
+from ._gridmesh import AREA, ASPECT, BED, ORTHO, SIZE, SMOOTH, SMOOTH_M, SMOOTH_N, MeshError
+from ._report import g, legend, page, png_base64, svg_bars, text_table, write_page
+from .ansmsh.projects import Item, _natural
+from .ansmsh.scenes import CELL_COLORS, FACE_COLORS, REGION_COLORS, Layer, Part, Scene
+
+UNREADABLE = (MeshError, OSError, EOFError, ValueError, KeyError, IndexError)
+BEST = {ORTHO: 0, SMOOTH: 1, SMOOTH_M: 1, SMOOTH_N: 1, ASPECT: 1}
+BINS = {ORTHO: (0, 0.005, 0.01, 0.02, 0.04, 0.1, 0.2, 0.5), SMOOTH: (1, 1.1, 1.2, 1.5, 2, 3, 5), ASPECT: (1, 1.2, 1.5, 2, 3, 5, 10)}
+BINS[SMOOTH_M] = BINS[SMOOTH_N] = BINS[SMOOTH]
+SKIP = {"output", "dflowfmoutput", "__pycache__"}
+
+
+# --------------------------------------------------------------------------- #
+class GridScene(Scene):
+    """A flat map: cells below, lines and points on top."""
+
+    word = "cell"
+    solid_kind = "cells"
+    flat = True
+    pick_points = True
+
+    def __init__(self, mesh):
+        cells = [Part(("cells", i), name, kind, int((mesh.cell_zone == i).sum()), CELL_COLORS[i % len(CELL_COLORS)], name)
+                 for i, (name, kind) in enumerate(mesh.zones) if mesh.n_cells]
+        groups = {"Cells": cells}
+        for i, f in enumerate(mesh.features):
+            colors = REGION_COLORS if f.group == "Open boundaries" else FACE_COLORS
+            groups.setdefault(f.group, []).append(
+                Part(("feature", i), f.name or "(no name)", f.type, f.count, colors[i % len(colors)], f.tip or f.name))
+        # the view fits the grid; a land boundary may be much larger
+        xy = [mesh.xy[mesh.nodes]] if mesh.n_cells else []
+        shown = [f for f in mesh.features if f.group == "1D network" or not mesh.n_cells]
+        xy += [v.reshape(-1, 2) for f in shown for v in (f.points, f.segments) if v is not None]
+        xy = np.concatenate(xy) if xy else np.zeros((1, 2))
+        xy = xy[np.isfinite(xy).all(1)]
+        self.bounds = np.r_[xy.min(0), 0.0], np.r_[xy.max(0), 0.0]
+        super().__init__(mesh, list(groups.items()))
+        for i, f in enumerate(mesh.features):
+            self.on[("feature", i)] = f.on
+        self.n_solid = len(cells)
+        self.metrics = mesh.metrics
+        self.unit = mesh.unit
+        self.program = mesh.program
+        self.title = mesh.title
+        self.counts = f"{mesh.n_cells:,} cells, {mesh.n_points:,} nodes" if mesh.n_cells else "1D network only"
+        self._arrays = {}
+
+    element_part = property(lambda s: s.mesh.cell_zone)
+    centroids = property(lambda s: s.mesh.centroids)
+
+    def prepare(self):
+        self.mesh.centroids
+
+    def warning(self):
+        w = self.mesh.warnings
+        return f"Warning: {w[0]}" + (f"  (and {len(w) - 1} more, see --info)" if len(w) > 1 else "") if w else ""
+
+    def metric_title(self, name):
+        return f"{name} ({ {BED: 'm', SIZE: 'm', AREA: 'm²'}[name]})" if name in (BED, SIZE, AREA) else name
+
+    def cmap(self, name):
+        return "viridis" if name in (BED, SIZE, AREA) else "viridis_r"
+
+    def worst_range(self, name):
+        found = super().worst_range(name)
+        if not found or name not in self.mesh.guide:
+            return found
+        lo, hi = found
+        return (self.mesh.guide[name], hi) if hi > self.mesh.guide[name] else (lo, hi)
+
+    def limits(self, name):
+        found = super().limits(name)
+        if found and name in BEST:                      # start at the best value; nearly perfect grids stay one colour
+            return float(BEST[name]), max(found[1], self.mesh.guide.get(name, BEST[name] + 0.2))
+        return found
+
+    # ---- drawing -------------------------------------------------------
+    def _flat(self, xy, up=0.0):
+        return np.column_stack([xy, np.full(len(xy), up)])
+
+    def arrays(self, shape, source=""):
+        """The same objects every time: the pictures are projected once per array."""
+        if source not in self._arrays:
+            m = self.mesh
+            if source == "":
+                made = self._flat(m.xy), m.offsets, m.nodes
+            elif source == "edges":
+                made = self.arrays("faces")[0], np.arange(len(m.edges[0]) + 1) * 2, m.edges[0].ravel()
+            else:
+                f = m.features[int(source[1:])]
+                xy = f.points if f.segments is None else f.segments.reshape(-1, 2)
+                up = 0.0 if f.points is None else 2e-3 * self.size      # points stay visible on a line
+                made = self._flat(xy, up), np.arange(len(xy) // 2 + 1) * 2, np.arange(len(xy))
+            self._arrays[source] = made
+        return self._arrays[source]
+
+    def layers(self, first=None):
+        m, keep = self.mesh, self.kept() if self.mesh.n_cells else None
+        ids = np.arange(m.n_cells) if keep is None else np.flatnonzero(keep)
+        for i in range(self.n_solid):
+            sel = ids[m.cell_zone[ids] == i]
+            if len(sel):
+                yield Layer(("cells", i), "faces", sel, sel)
+        order = sorted(range(len(m.features)), key=lambda i: m.features[i].segments is None)     # points on top
+        for i in order:
+            f = m.features[i]
+            if not self.on[("feature", i)]:
+                continue
+            at = f.points if f.segments is None else f.segments.mean(1)
+            ok = np.isfinite(at).all(1)
+            if self.cut:
+                axis, pos, above = self.cut
+                if axis < 2:
+                    ok &= (at[:, axis] >= pos) if above else (at[:, axis] <= pos)
+            if ok.any():
+                yield Layer(("feature", i), "points" if f.segments is None else "lines", np.flatnonzero(ok), None, f"f{i}")
+
+    def outline(self):
+        if self.mesh.n_cells:
+            yield Layer((), "lines", np.flatnonzero(self.mesh.edges[1][:, 1] < 0), None, "edges")
+
+    def element(self, e):
+        yield Layer((), "faces", np.array([e]), None)
+
+    def describe(self, layer, k, at):
+        """(cell or None, text) for a click on item k of a layer."""
+        m, (kind, i) = self.mesh, layer.key
+        where = "(" + ", ".join(f"{v:.8g}" for v in at[:2]) + ")"
+        one = int(layer.ids[k])
+        if kind == "feature":
+            f = m.features[i]
+            label = f.label(one)
+            return None, f"{f.name}{': ' + label if label and label != f.name else ''}  ({f.type})   at {where}"
+        text = f"{m.zones[i][0]}, {m.cell_name(one)}   at {where}"
+        for name in self.metrics:
+            text += f"   {self.metric_title(name)[0].lower()}{self.metric_title(name)[1:]} {m.metric(name)[one]:.4g}"
+        return one, text
+
+
+# --------------------------------------------------------------------------- #
+# Configuration
+# --------------------------------------------------------------------------- #
+def _bins(q):
+    e = q["edges"]
+    return [(f"{g(a)} - {g(b)}" if b is not None else f"above {g(a)}", n) for a, b, n in zip(e, [*e[1:], None], q["histogram"])]
+
+
+def describe_mesh(mesh, scene) -> dict:
+    lo, hi = (v[:2].tolist() for v in scene.bounds)
+    quality = []
+    for name in mesh.metrics:
+        v = mesh.metric(name)
+        v = v[np.isfinite(v)]
+        if not len(v):
+            continue
+        q = {"name": scene.metric_title(name), "min": float(v.min()), "mean": float(v.mean()), "max": float(v.max()), "best": BEST.get(name)}
+        if name in mesh.guide:
+            q["advised"] = mesh.guide[name]
+            q["above"] = int((v > mesh.guide[name]).sum())
+        if name in BINS:
+            q["edges"] = list(BINS[name])
+            q["histogram"] = np.histogram(v, [*BINS[name][:-1], BINS[name][-1], np.inf])[0].tolist()
+        quality.append(q)
+    warnings = list(mesh.warnings)
+    if mesh.n_cells and (mesh.metric(AREA) <= 0).any():
+        warnings.append(f"{int((mesh.metric(AREA) <= 0).sum()):,} cells have no area")
+    return {"program": mesh.program, "title": mesh.title, "nodes": mesh.n_points, "elements": mesh.n_cells,
+            "edges": len(mesh.edges[0]) if mesh.n_cells else 0, "shapes": mesh.shape_counts(), "unit": mesh.unit,
+            "bounds": {"min": lo, "max": hi}, "size": [b - a for a, b in zip(lo, hi)],
+            "facts": {k: v for k, v in mesh.facts if v}, "bed_source": mesh.bed_source if mesh.bed is not None else "",
+            "layers": dict(mesh.layers),
+            "parts": [{"group": t, "name": p.name, "type": p.type, "count": p.count} for t, parts in scene.groups for p in parts],
+            "quality": quality, "warnings": warnings}
+
+
+def _size(c):
+    return " x ".join(g(v, 6) for v in c["size"]) + f" {c['unit']}"
+
+
+def _shapes(c):
+    return ", ".join(f"{v:,} {k}{'' if v == 1 else 's'}" for k, v in c["shapes"].items())
+
+
+def _quality_rows(c):
+    return [[q["name"], g(q["min"]), g(q["mean"]), g(q["max"]), g(q["best"]), f"<= {g(q['advised'])}" if "advised" in q else "",
+             f"{q['above']:,}" if "above" in q else ""] for q in c["quality"]]
+
+
+QUALITY_HEAD = ["Per cell", "Min", "Mean", "Max", "Best", "Advised", "Cells above"]
+CSS = """
+figure.mesh{margin:8px 0 18px} figure.mesh img{max-width:100%;height:auto;display:block;background:#fff;border:1px solid var(--line);border-radius:6px}
+figure.mesh figcaption{color:var(--muted);font-size:12px;margin-bottom:4px}
+.scale{display:flex;align-items:center;gap:8px;font-size:12px;margin:-8px 0 14px} .scale i{display:block;width:240px;height:12px;border-radius:3px}
+"""
+
+
+class Viewer:
+    """One tool: its name, reader and texts, and everything a modelvue tool offers."""
+
+    def __init__(self, tool, title, read, pick, suffixes, about, path_help, quality_note=""):
+        self.tool, self.app, self.read_mesh, self.pick = tool, title, read, pick
+        self.suffixes, self.about, self.path_help, self.quality_note = suffixes, about, path_help, quality_note
+        # what the window asks for
+        self.errors = (MeshError, ValueError, KeyError, IndexError)
+        self.filter = f"Models and grids ({' '.join('*' + s for s in suffixes)});;All files (*)"
+
+    # ---- files ---------------------------------------------------------
+    def is_project(self, path):
+        return Path(path).suffix.lower() == ".dsproj" and ".dsproj" in self.suffixes
+
+    def listing(self, path) -> Item:
+        """The models below a folder or in a .dsproj, as a tree."""
+        path = Path(path)
+        if self.is_project(path):
+            data = path.with_name(path.name + "_data")
+            item = (self._folder(data) if data.is_dir() else None) or Item(path.stem)
+            children = item.children or [Item("no model in this project", kind="note", tip=f"{data} holds no .mdu file")]
+            return Item(path.stem, tip=str(path), children=children, kind="project")
+        return self._folder(path) or Item(path.name, tip=str(path))
+
+    def _folder(self, path):
+        try:
+            entries = sorted(os.scandir(path), key=lambda e: _natural(e.name))
+        except OSError:
+            return None
+        item = Item(path.name or str(path), tip=str(path))
+        for f in self.pick([path / e.name for e in entries if e.is_file()]):
+            item.children.append(Item(f.name, f, str(f), kind="mesh"))
+        for e in entries:
+            low = e.name.lower()
+            if e.is_dir() and low not in SKIP and not low.startswith(("dfm_output", ".", "~", "$")):
+                sub = self._folder(Path(e.path))
+                if sub and sub.children:
+                    if len(sub.children) == 1:                  # skip needless levels
+                        only = sub.children[0]
+                        folder = "" if low == "input" else sub.name.replace(".dsproj_data", ".dsproj")
+                        only.name = " / ".join(filter(None, (folder, only.name)))
+                        sub = only
+                    item.children.append(sub)
+        return item
+
+    def open_scene(self, path) -> GridScene:
+        scene = GridScene(self.read_mesh(path))
+        scene.prepare()
+        return scene
+
+    def _find(self, arg):
+        p = Path(arg).expanduser().resolve()
+        if not p.exists():
+            sys.exit(f"Path not found: {p}")
+        if p.is_file() and not self.is_project(p):
+            return p, [(p.name, p)], []
+        found, notes = [], []
+
+        def walk(item, trail):
+            if item.kind == "mesh":
+                found.append((" / ".join([*trail, item.name]), item.path))
+            elif item.kind == "note":
+                notes.append(f"{item.name}. {item.tip}")
+            for c in item.children:
+                walk(c, [*trail, item.name] if item.kind == "folder" else trail)
+        for c in self.listing(p).children:
+            walk(c, [])
+        if not found:
+            sys.exit("\n".join([f"No {self.app}s found in {p}", *notes]))
+        return p, found, notes
+
+    # ---- configuration -------------------------------------------------
+    def build_config(self, arg: str, only: str | None = None) -> dict:
+        """Read one model or grid, or every one of a folder. ``only`` keeps those with this text in their name or path."""
+        root, found, notes = self._find(arg)
+        if only:
+            t = only.lower()
+            base = root if root.is_dir() else root.parent
+            found = [(n, p) for n, p in found if t in n.lower() or t in str(p.relative_to(base)).lower()]
+            if not found:
+                sys.exit(f"No grid matches {only!r} in {root}")
+        meshes = []
+        for name, path in found:
+            st = path.stat()
+            c = {"name": name, "path": str(path), "size_kb": round(st.st_size / 1024, 1),
+                 "modified": dt.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")}
+            try:
+                scene = self.open_scene(path)
+            except UNREADABLE as e:
+                if len(found) == 1:
+                    sys.exit(f"{path} could not be read: {e}")
+                meshes.append({**c, "error": str(e), "warnings": [f"could not be read: {e}"]})
+                continue
+            c.update(describe_mesh(scene.mesh, scene))
+            if len(found) == 1:
+                c["_scene"] = scene         # for the pictures; with several, they are read again to save memory
+            meshes.append(c)
+        return {"root": str(root), "name": root.name if root.is_dir() else root.stem, "meshes": meshes, "notes": notes}
+
+    # ---- terminal ------------------------------------------------------
+    def show(self, cfg, full=False):
+        for c in cfg["meshes"]:
+            self._show_mesh(c, full)
+        for n in cfg["notes"]:
+            print(f"  {n}")
+        print()
+
+    def _show_mesh(self, c, full):
+        h1(f"{self.app.upper()}: {c['name']}")
+        row("File", c["path"])
+        row("Saved", f"{c['modified']}, {c['size_kb']:,} kB")
+        if "error" in c:
+            print(f"  ! could not be read: {c['error']}")
+            return
+        for k, v in c["facts"].items():
+            row(k, v)
+        if c["elements"]:
+            row("Cells", f"{c['elements']:,}  ({_shapes(c)})")
+            row("Nodes / edges", f"{c['nodes']:,} / {c['edges']:,}")
+        row("Size", _size(c))
+        for k, ax in enumerate("xy"):
+            row(ax, f"{g(c['bounds']['min'][k], 9)} .. {g(c['bounds']['max'][k], 9)} {c['unit']}")
+        row("Bed level from", c["bed_source"])
+        for k, v in c["layers"].items():
+            row(k, v)
+        h2("On the map")
+        text_table(["Group", "Name", "Type", "Count"], [[p["group"], p["name"], p["type"], f"{p['count']:,}"] for p in c["parts"]],
+                   maxw=40, limit=None if full else 25)
+        if c["quality"]:
+            h2("Grid quality")
+            text_table(QUALITY_HEAD, _quality_rows(c), maxw=26)
+        if full:
+            for q in c["quality"]:
+                if "histogram" in q:
+                    h2(f"{q['name']} (cells per range)")
+                    total = sum(q["histogram"]) or 1
+                    text_table(["Range", "Cells", "%"], [[lab, f"{n:,}", g(100 * n / total)] for lab, n in _bins(q)])
+        for w in c["warnings"]:
+            print(f"  ! {w}")
+
+    # ---- HTML ----------------------------------------------------------
+    def _pictures(self, c):
+        from .ansmsh.picture import draw
+        try:
+            scene = c["_scene"] if "_scene" in c else self.open_scene(c["path"])
+        except UNREADABLE as e:                 # moved or changed since the configuration was built
+            return f'<p class="warn">No picture: {_e(e)}</p>'
+
+        def figure(caption, **kw):
+            raw, w, h, keys = draw(scene, **kw)
+            return (f'<figure class="mesh"><figcaption>{_e(caption)}</figcaption><img width="{w}" height="{h}" alt="{_e(caption)}" '
+                    f'src="data:image/png;base64,{png_base64(w, h, raw)}"></figure>'), [scene.parts[k] for k in keys]
+        img, seen = figure("Grid with boundaries, structures and observation points")
+        out = img + legend([(f"background:{p.color}", p.name, "bx") for p in seen[:24]]
+                           + ([("", f"and {len(seen) - 24} more", "bx")] if len(seen) > 24 else []))
+        for name in scene.metrics:
+            v = scene.metric(name)
+            low, high = np.nanmin(v), np.nanmax(v)
+            if name not in (BED, ORTHO) or not high - low > 1e-6 * max(abs(high), abs(low), 1e-3):
+                continue                                # all cells alike: nothing to see
+            lim = scene.limits(name)
+            t = np.clip((v - lim[0]) / (lim[1] - lim[0]), 0, 1)
+            at, rgb = np.array([s[0] for s in RAMP_BED]), np.array([s[1] for s in RAMP_BED], float)
+            colors = np.where(np.isnan(t)[:, None], 225.0, np.column_stack([np.interp(np.nan_to_num(t), at, rgb[:, k]) for k in range(3)]))
+            img, _ = figure(scene.metric_title(name), colors=colors)
+            stops = ",".join(f"rgb{c_} {100 * s:g}%" for s, c_ in RAMP_BED)
+            out += img + f'<div class="scale">{g(lim[0])}<i style="background:linear-gradient(90deg,{stops})"></i>{g(lim[1])}</div>'
+        return out
+
+    def _mesh_html(self, c, si):
+        present, out = [], []
+
+        def add(bid, title, body, note=""):
+            if body:
+                present.append((f"m{si}-{bid}", title))
+                out.append(_blk(title, body, note, bid=f"m{si}-{bid}"))
+        tiles = [(f"{c['elements']:,}", "cells"), (f"{c['nodes']:,}", "nodes")] if c["elements"] else []
+        tiles += [(f"{p['count']:,}", p["name"].lower()) for p in c["parts"] if p["name"] in ("Branches", "1D mesh nodes")]
+        links = sum(p["count"] for p in c["parts"] if p["group"] == "1D2D links")
+        tiles += [(f"{links:,}", "1D2D links")] if links else []
+        tiles += [(g(q["max"], 3), f"highest {q['name'].lower()}") for q in c["quality"] if "advised" in q]
+        pairs = [*c["facts"].items(), ("Cells", _shapes(c)), ("Edges", f"{c['edges']:,}" if c["edges"] else None), ("Size", _size(c))]
+        pairs += [(ax, f"{g(c['bounds']['min'][k], 9)} .. {g(c['bounds']['max'][k], 9)} {c['unit']}") for k, ax in enumerate("xy")]
+        pairs += [("Bed level from", c["bed_source"]), *c["layers"].items(), ("Saved", c["modified"])]
+        add("sum", "Summary", '<div class="stats">' + "".join(f'<div class="stat"><b>{_e(v)}</b><span>{_e(k)}</span></div>' for v, k in tiles)
+            + "</div>" + _two([(k, v) for k, v in pairs if v]))
+        add("pic", "Pictures", self._pictures(c))
+        add("parts", "On the map", _table(["Group", "Name", "Type", "Count"], [[_e(p["group"]), _e(p["name"]), _e(p["type"]), f"{p['count']:,}"]
+                                                                                for p in c["parts"]]), str(len(c["parts"])))
+        if c["quality"]:
+            body = _table(QUALITY_HEAD, [[_e(v) for v in r] for r in _quality_rows(c)], sortable=False)
+            for q in c["quality"]:
+                if "histogram" in q:
+                    body += f"<h4>{_e(q['name'])}, cells per range</h4>" + svg_bars(*zip(*_bins(q)))
+            add("quality", "Grid quality", body + (f'<p class="muted">{_e(self.quality_note)}</p>' if self.quality_note else ""))
+        return "".join(out), present
+
+    def render_html(self, cfg) -> str:
+        nav, body = [], []
+        for i, c in enumerate(cfg["meshes"]):
+            badge = f'<span class="badge">{_e(c["program"])}</span>' if "program" in c else '<span class="badge w">not read</span>'
+            sec = f'<section id="m{i}"><h2>{_e(c["name"])} {badge}</h2><p class="muted"><code>{_e(c["path"])}</code></p>'
+            if c["warnings"]:
+                sec += '<ul class="warns">' + "".join(f"<li>{_e(w)}</li>" for w in c["warnings"]) + "</ul>"
+            h, present = self._mesh_html(c, i) if "error" not in c else ("", [])
+            body.append(sec + h + "</section>")
+            nav.append(f'<a href="#m{i}"><b>{_e(c["name"])}</b></a>')
+            nav += [f'<a class="sub" href="#{b}">{_e(t)}</a>' for b, t in present]
+        if cfg["notes"]:
+            body.append("<section><h2>Without a grid</h2><ul>" + "".join(f"<li>{_e(n)}</li>" for n in cfg["notes"]) + "</ul></section>")
+        one = cfg["meshes"][0] if len(cfg["meshes"]) == 1 else None
+        sub = f"{one['elements']:,} cells, {one['nodes']:,} nodes" if one else f"{len(cfg['meshes'])} grids"
+        return page(self.app, self.tool, one["name"] if one else cfg["name"], sub, nav, body, cfg["root"], CSS)
+
+    def write_html(self, cfg, out: Path, open_browser=True):
+        return write_page(self.render_html(cfg), out, open_browser)
+
+    def default_html(self, root) -> Path:
+        """<name>_grid.html beside the model, or in the folder."""
+        root = Path(root)
+        return root / f"{root.name}_grid.html" if root.is_dir() else root.with_name(f"{root.stem}_grid.html")
+
+    # ---- window and command line ----------------------------------------
+    def view(self, path="."):
+        """Open the interactive window; returns when it is closed."""
+        try:
+            from .ansmsh.window import run
+            return run(path, self)
+        except ImportError as e:                # also qtpy's "no Qt bindings could be found"
+            sys.exit(f'The grid window could not start: {e}\n'
+                     'It needs pyvista, pyvistaqt, qtpy and PySide6:  pip install "modelvue[mesh]"\n'
+                     'If they are installed, see whether Qt itself loads:  python -c "import PySide6.QtCore"\n'
+                     f'{self.tool} --info and {self.tool} --html work without the window.')
+
+    def main(self, argv=None, prog=None):
+        ap = argparse.ArgumentParser(prog=prog or self.tool, description=self.about)
+        ap.add_argument("path", nargs="?", default=".", help=self.path_help)
+        ap.add_argument("--info", action="store_true", help="print the grid details instead of opening the window")
+        ap.add_argument("--mesh", dest="only", metavar="NAME", help="without the window: keep those with this text in their name or path")
+        ap.add_argument("--all", action="store_true", help="print every part and the quality distribution (implies --info)")
+        ap.add_argument("--json", metavar="FILE", help="write the configuration to a JSON file (implies --info)")
+        ap.add_argument("--html", nargs="?", const="", metavar="FILE",
+                        help="write a webpage with pictures and open it in the browser, instead of the window "
+                             "(default file: <name>_grid.html beside the model)")
+        ap.add_argument("--no-browser", action="store_true", help="with --html, write the page but don't open it")
+        a = ap.parse_args(argv)
+        if not (a.info or a.all or a.only or a.json or a.html is not None):
+            if not Path(a.path).exists():
+                ap.error(f"{a.path} does not exist")
+            return self.view(a.path)
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="replace")        # names and units on a non-Unicode console
+        cfg = self.build_config(a.path, a.only)
+        if a.html is None:
+            self.show(cfg, a.all)
+        else:
+            self.write_html(cfg, Path(a.html) if a.html else self.default_html(cfg["root"]), open_browser=not a.no_browser)
+        if a.json:
+            Path(a.json).write_text(json.dumps(strip_private(cfg), indent=2, default=str), encoding="utf-8")
+            print(f"Configuration written to {a.json}")

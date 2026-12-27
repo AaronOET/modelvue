@@ -19,7 +19,12 @@ ENGINES = {
     "ofvue": "OpenFOAM case, OpenFOAM.org or OpenFOAM.com (system/controlDict, .foam)",
     "sfvue": "SFINCS model (sfincs.inp)",
     "ansmsh": "ANSYS Fluent and Workbench meshes (.msh, .cas, .wbpj, .cdb, ds.dat) - needs numpy",
+    "d3d4msh": "Delft3D 4 (Delft3D-FLOW) grid (.mdf, .grd) - needs numpy",
+    "dfm12msh": "Delft3D FM 1D2D grid (.mdu, .dsproj, _net.nc) - needs numpy",
+    "dfm23msh": "Delft3D FM 2D/3D grid (.mdu, .dsproj, _net.nc) - needs numpy",
 }
+
+_MESH_TOOLS = ("ansmsh", "d3d4msh", "dfm12msh", "dfm23msh")
 
 EPANET_OUT_MAGIC = 516114521
 SWMM_OUT_MAGIC = 516114522
@@ -30,6 +35,9 @@ _EPANET_SECTIONS = {"PIPES", "RESERVOIRS", "TANKS", "VALVES", "DEMANDS", "EMITTE
 _ONED_KEYS = ("crossdeffile", "crosslocfile", "storagenodefile", "branchfile")
 _NBLOCK = re.compile(r"^\s*nblock\s*,", re.I | re.M)      # node list of an ANSYS input file
 _FLUENT = re.compile(r"\.(msh|cas)(\.gz|\.h5)?$")
+_ONED_NET = re.compile(rb"network1d|mesh1d|Network_branch|network_edge_nodes", re.I)
+_MDF = re.compile(rb"^\s*(mnkmax|filcco)\s*=", re.I | re.M)
+_RGF_GRID = re.compile(rb"^\s*ETA\s*=\s*1\b", re.I | re.M)       # XBeach and others use .grd too
 _SKIP_DIRS = {".git", "__pycache__", "output", "dflowfmoutput"}
 
 
@@ -87,13 +95,8 @@ def _mdu_kind(path: Path) -> str:
     if netfile:
         nf = path.parent / netfile
         if nf.is_file():
-            try:
-                with open(nf, "rb") as f:
-                    head = f.read(1 << 20)
-                if re.search(rb"network1d|mesh1d|Network_branch|network_edge_nodes", head, re.I):
-                    return "dfmvue"
-            except OSError:
-                pass
+            if _start_has(nf, _ONED_NET, 1 << 20):
+                return "dfmvue"
     return "dfmvue23"
 
 
@@ -110,6 +113,14 @@ def _starts_with(p: Path, text: bytes) -> bool:
     try:
         with open(p, "rb") as f:
             return f.read(4096).lstrip().startswith(text)
+    except OSError:
+        return False
+
+
+def _start_has(p: Path, pattern, size=20_000) -> bool:
+    try:
+        with open(p, "rb") as f:
+            return pattern.search(f.read(size)) is not None
     except OSError:
         return False
 
@@ -136,6 +147,12 @@ def _file_kind(p: Path) -> str | None:
         return "ansmsh" if suf in (".gz", ".h5") or _starts_with(p, b"(") else None
     if suf == ".dat" and name.startswith("ds"):
         return "ansmsh" if _is_ansys_dat(p) else None
+    if suf == ".mdf":
+        return "d3d4msh" if _start_has(p, _MDF) else None
+    if suf == ".grd":
+        return "d3d4msh" if _start_has(p, _RGF_GRID) else None
+    if name.endswith("_net.nc"):
+        return "dfm12msh" if _start_has(p, _ONED_NET, 1 << 20) else "dfm23msh"
     if suf == ".prj":
         return "rasvue" if _is_ras_prj(p) else None
     if suf == ".rasmap":
@@ -196,8 +213,11 @@ def detect(path, depth: int = 5) -> str:
     found = candidates(p, depth)
     if not found:
         raise ValueError(f"no supported model found at {p}")
-    if len(found) > 1 and "ansmsh" in found and not any(f.suffix.lower() == ".wbpj" for f in found["ansmsh"]):
-        del found["ansmsh"]  # a mesh file next to another model is an input of that model
+    # a mesh or grid file next to a model is an input of that model
+    inputs = [k for k, files in found.items() if k in _MESH_TOOLS and not any(f.suffix.lower() in (".wbpj", ".mdf") for f in files)]
+    if len(inputs) < len(found):
+        for k in inputs:
+            del found[k]
     if len(found) > 1:
         detail = "; ".join(f"{k}: {v[0]}" + (f" (+{len(v) - 1})" if len(v) > 1 else "") for k, v in found.items())
         raise ValueError(f"{p} holds more than one kind of model ({detail}); name the engine, e.g. "

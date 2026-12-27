@@ -15,6 +15,9 @@ Tools (each is a module and a command of the same name):
     ofvue       OpenFOAM case (OpenFOAM.org or OpenFOAM.com)
     sfvue       SFINCS model (netCDF4 for NetCDF-4 input / output)
     ansmsh      ANSYS Fluent and Workbench (Mechanical) meshes (needs numpy)
+    d3d4msh     grid of a Delft3D 4 (Delft3D-FLOW) model (needs numpy)
+    dfm12msh    grid of a Delft3D FM 1D2D model (needs numpy)
+    dfm23msh    grid of a Delft3D FM 2D / 3D model (needs numpy)
 
 Every tool module offers ``build_config(path, ...)``, ``show(cfg)`` and
 ``write_html(cfg, out)``. ``load`` / ``show`` / ``report`` below pick the tool
@@ -24,7 +27,7 @@ from the path.
 import importlib
 from pathlib import Path
 
-__version__ = '0.6.0'
+__version__ = '0.7.0'
 
 __all__ = [
     'dfmvue',
@@ -39,6 +42,9 @@ __all__ = [
     'ofvue',
     'sfvue',
     'ansmsh',
+    'd3d4msh',
+    'dfm12msh',
+    'dfm23msh',
     'describe',
     'cli',
     'detect',
@@ -61,11 +67,11 @@ from . import describe
 from . import cli
 from .detection import ENGINES, detect
 
-# flovue needs flopy and ansmsh needs numpy, so they are imported on first use: `modelvue.flovue` or `from modelvue import flovue`
+# flovue needs flopy and the mesh viewers need numpy, so they are imported on first use: `modelvue.flovue` or `from modelvue import flovue`
 
 
 def __getattr__(name):
-    if name in ('flovue', 'ansmsh'):
+    if name in ('flovue', 'ansmsh', 'd3d4msh', 'dfm12msh', 'dfm23msh'):
         return importlib.import_module(f'.{name}', __name__)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -81,7 +87,7 @@ def load(path, tool=None, **kwargs):
     """Read a model and return its configuration dict.
 
     ``tool`` is detected from ``path`` when not given. Extra keyword arguments go to
-    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue/ofvue/sfvue/ansmsh,
+    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue/ofvue/sfvue and the mesh viewers,
     ``rpt=``/``out=`` for epanetvue/swmmvue, ``params_name=``/``only_case=`` for xbvue).
     """
     tool = tool or detect(path)

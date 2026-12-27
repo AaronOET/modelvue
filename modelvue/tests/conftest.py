@@ -647,3 +647,104 @@ def wb_project(tmp_path):
     (mech / "ds.dat").write_text("\n".join(out))
     (p.parent / "empty.wbpj").write_text("<Project/>")
     return p
+
+
+# --------------------------------------------------------------------------- Delft3D grids
+@pytest.fixture
+def d3d4_model(tmp_path):
+    """Delft3D 4: 5 x 4 grid points, sheared 45 degrees in y, the last column twice as wide; one corner missing."""
+    m = tmp_path / "d3d4"
+    m.mkdir()
+    xs, ys = [0, 10, 20, 30, 50], [0, 10, 20, 30]
+    X = [[x + y for x in xs] for y in ys]
+    Y = [[y for _ in xs] for y in ys]
+    X[3][0] = Y[3][0] = -999
+    body = ""
+    for grid in (X, Y):
+        body += "".join(f" ETA= {n + 1:4d} " + " ".join(f"{v:.17E}" for v in r[:3]) + "\n        " + " ".join(f"{v:.17E}" for v in r[3:]) + "\n"
+                        for n, r in enumerate(grid))
+    (m / "a.grd").write_text("* test\nCoordinate System = Cartesian\nMissing Value = -9.99E+02\n 5 4\n 0 0 0\n" + body)
+    # depth = m + n at the corners
+    (m / "a.dep").write_text("\n".join(" ".join(str(float(i + j)) if i <= 5 and j <= 4 else "-999.0" for i in range(1, 7)) for j in range(1, 6)))
+    (m / "a.bnd").write_text(f"{'West':<20} Z T     1     2     1     3  0.0\n{'East side':<20} C H     6     2     6     4  0.0 Uniform\n"
+                             f"{'Lost':<20} Z T    30     2    30     4  0.0\n")
+    (m / "a.dry").write_text("     3     3     4     3\n")
+    (m / "a.thd").write_text("     2     2     2     3 U\n     3     2     3     2 V\n")
+    (m / "a.obs").write_text(f"{'P 1':<20}     2     2\n{'outside':<20}     2     4\n")
+    (m / "a.crs").write_text(f"{'C1':<20}     3     2     3     4\n")
+    (m / "001.mdf").write_text(
+        "Ident  = #Delft3D-FLOW 3.59#\nCommnt =\nFilcco = #a.grd#\nMNKmax = 6 5 3\nThick  = 20.0\n         30.0\n         50.0\n"
+        "Fildep = #A.dep#\nFildry = #a.dry#\nFiltd  = #a.thd#\nFilbnd = #a.bnd#\nFilsta = #a.obs#\nFilcrs = #a.crs#\nDpsopt = #MEAN#\n")
+    return m / "001.mdf"
+
+
+def _chars(names, n):
+    return b"".join(s.encode().ljust(n) for s in names)
+
+
+def _ugrid(path, oned=False, faces=True):
+    """Four squares of 10 m, the last one split in two triangles: 5 cells. With ``oned`` a branch of two legs and two links."""
+    xy = [(x, y) for y in (0, 10, 20) for x in (0, 10, 20)]
+    f = [(1, 2, 5, 4), (2, 3, 6, 5), (4, 5, 8, 7), (5, 6, 9, -999), (5, 9, 8, -999)]
+    e = sorted({tuple(sorted(p)) for c in f for p in zip([v for v in c if v > 0], [v for v in c[1:] if v > 0] + [c[0]])})
+    dims = [("nn", 9), ("ne", len(e)), ("nf", 5), ("four", 4), ("two", 2)]
+    topo = {"cf_role": "mesh_topology", "topology_dimension": 2.0, "node_coordinates": "Mesh2d_node_x Mesh2d_node_y",
+            "edge_node_connectivity": "Mesh2d_edge_nodes"}
+    if faces:
+        topo["face_node_connectivity"] = "Mesh2d_face_nodes"
+    var = [("Mesh2d", [], "i", [0], topo),
+           ("Mesh2d_node_x", ["nn"], "f", [p[0] for p in xy], {}), ("Mesh2d_node_y", ["nn"], "f", [p[1] for p in xy], {}),
+           ("Mesh2d_node_z", ["nn"], "f", [-float(k) for k in range(1, 10)], {"_FillValue": -999.0}),
+           ("Mesh2d_edge_nodes", ["ne", "two"], "i", [v for p in e for v in p], {"start_index": 1.0})]
+    if faces:
+        var.append(("Mesh2d_face_nodes", ["nf", "four"], "i", [v for c in f for v in c], {"start_index": 1.0, "_FillValue": -999.0}))
+    if oned:
+        dims += [("n1", 2), ("b1", 1), ("g1", 3), ("m1", 3), ("m1e", 2), ("l1", 2), ("id", 8)]
+        var += [("Network", [], "i", [0], {"cf_role": "mesh_topology", "topology_dimension": 1.0, "node_coordinates": "Network_node_x Network_node_y"}),
+                ("Network_node_x", ["n1"], "f", [-10, 10], {}), ("Network_node_y", ["n1"], "f", [0, 20], {}),
+                ("Network_node_id", ["n1", "id"], "c", _chars(["up", "down"], 8), {}),
+                ("Network_branch_id", ["b1", "id"], "c", _chars(["Main"], 8), {}),
+                ("Network_edge_nodes", ["b1", "two"], "i", [1, 2], {"start_index": 1.0}),
+                ("Network_edge_length", ["b1"], "f", [80], {}),                     # twice the drawn length
+                ("Network_geom_node_count", ["b1"], "i", [3], {}),
+                ("Network_geom_x", ["g1"], "f", [-10, -10, 10], {}), ("Network_geom_y", ["g1"], "f", [0, 20, 20], {}),
+                ("mesh1d", [], "i", [0], {"cf_role": "mesh_topology", "topology_dimension": 1.0, "node_coordinates": "mesh1d_node_branch mesh1d_node_offset"}),
+                ("mesh1d_node_branch", ["m1"], "i", [1, 1, 1], {"start_index": 1.0}),
+                ("mesh1d_node_offset", ["m1"], "f", [0, 40, 80], {}),
+                ("mesh1d_node_id", ["m1", "id"], "c", _chars(["a", "b", "c"], 8), {}),
+                ("mesh1d_edge_nodes", ["m1e", "two"], "i", [1, 2, 2, 3], {"start_index": 1.0}),
+                ("link1d2d", ["l1", "two"], "i", [1, 1, 3, 3], {"cf_role": "mesh_topology_contact", "contact": "mesh1d: node Mesh2d: face", "start_index": 1.0}),
+                ("link1d2d_contact_type", ["l1"], "i", [3, 4], {})]
+    _nc3(path, dims, var, {"Conventions": "CF-1.8 UGRID-1.0"})
+
+
+def _dfm(folder, oned):
+    folder.mkdir(parents=True)
+    _ugrid(folder / "FlowFM_net.nc", oned)
+    (folder / "left.pli").write_text("left\n 2 2\n 0.0 0.0 left_0001\n 0.0 20.0 left_0002\n")
+    ext = "[General]\nfileVersion = 2.01\n\n[Boundary]\nquantity = waterlevelbnd\nlocationFile = left.pli\nforcingFile = a.bc\n"
+    ext += "\n[Boundary]\nquantity = salinitybnd\nlocationFile = left.pli\nforcingFile = a.bc\n"
+    text = MDU + "\n[external forcing]\nExtForceFileNew = b.ext\n\n[output]\nObsFile = o.xyn\n"
+    text = text.replace("NetFile      = tiny_net.nc", "NetFile = FlowFM_net.nc")
+    assert "FlowFM_net.nc" in text
+    (folder / "o.xyn").write_text("5.0 5.0 'gauge 1'\n15.0 5.0 'gauge 2'\n")
+    if oned:
+        ext += "\n[Boundary]\nquantity = dischargebnd\nnodeId = up\nforcingFile = a.bc\n\n[Lateral]\nid = lat1\nbranchId = Main\nchainage = 20\ndischarge = 1\n"
+        text = text.replace("NetFile = FlowFM_net.nc", "NetFile = FlowFM_net.nc\nCrossLocFile = crsloc.ini\nStructureFile = structures.ini")
+        (folder / "crsloc.ini").write_text("[CrossSection]\nid = cs1\nbranchId = Main\nchainage = 40\n\n[CrossSection]\nid = cs2\nbranchId = Nowhere\nchainage = 1\n")
+        (folder / "structures.ini").write_text("[Structure]\nid = w1\ntype = weir\nbranchId = Main\nchainage = 60\n")
+    else:
+        text = text.replace("Kmx          = 0", "Kmx          = 4")
+    (folder / "b.ext").write_text(ext)
+    (folder / "FlowFM.mdu").write_text(text)
+    return folder / "FlowFM.mdu"
+
+
+@pytest.fixture
+def dfm_1d2d(tmp_path):
+    return _dfm(tmp_path / "p12" / "P.dsproj_data" / "FlowFM" / "input", True)
+
+
+@pytest.fixture
+def dfm_2d3d(tmp_path):
+    return _dfm(tmp_path / "p23" / "FlowFM" / "input", False)
