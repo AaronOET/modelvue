@@ -1,4 +1,4 @@
-"""Viewer of horizontal model grids behind d3d4msh, dfm12msh and dfm23msh: scene, terminal, HTML report, window, command line.
+"""Viewer of horizontal model grids behind d3d4msh, dfm12msh, dfm23msh and sfmsh: scene, terminal, HTML report, window, command line.
 
 The window and the still pictures are those of ansmsh; a tool only brings its reader.
 """
@@ -37,13 +37,14 @@ class GridScene(Scene):
     pick_points = True
 
     def __init__(self, mesh):
-        cells = [Part(("cells", i), name, kind, int((mesh.cell_zone == i).sum()), CELL_COLORS[i % len(CELL_COLORS)], name)
+        pale = mesh.zone_colors or CELL_COLORS
+        cells = [Part(("cells", i), name, kind, int((mesh.cell_zone == i).sum()), pale[i % len(pale)], name)
                  for i, (name, kind) in enumerate(mesh.zones) if mesh.n_cells]
         groups = {"Cells": cells}
         for i, f in enumerate(mesh.features):
             colors = REGION_COLORS if f.group == "Open boundaries" else FACE_COLORS
             groups.setdefault(f.group, []).append(
-                Part(("feature", i), f.name or "(no name)", f.type, f.count, colors[i % len(colors)], f.tip or f.name))
+                Part(("feature", i), f.name or "(no name)", f.type, f.count, f.color or colors[i % len(colors)], f.tip or f.name))
         # the view fits the grid; a land boundary may be much larger
         xy = [mesh.xy[mesh.nodes]] if mesh.n_cells else []
         shown = [f for f in mesh.features if f.group == "1D network" or not mesh.n_cells]
@@ -73,10 +74,11 @@ class GridScene(Scene):
         return f"Warning: {w[0]}" + (f"  (and {len(w) - 1} more, see --info)" if len(w) > 1 else "") if w else ""
 
     def metric_title(self, name):
-        return f"{name} ({ {BED: 'm', SIZE: 'm', AREA: 'm²'}[name]})" if name in (BED, SIZE, AREA) else name
+        unit = {BED: "m", SIZE: "m", AREA: "m²"}.get(name) or self.mesh.units.get(name)
+        return f"{name} ({unit})" if unit else name
 
     def cmap(self, name):
-        return "viridis" if name in (BED, SIZE, AREA) else "viridis_r"
+        return "viridis" if name in (BED, SIZE, AREA) or name in self.mesh.units else "viridis_r"
 
     def worst_range(self, name):
         found = super().worst_range(name)
@@ -203,7 +205,12 @@ def _quality_rows(c):
              f"{q['above']:,}" if "above" in q else ""] for q in c["quality"]]
 
 
-QUALITY_HEAD = ["Per cell", "Min", "Mean", "Max", "Best", "Advised", "Cells above"]
+def _quality_head(c):
+    """Without the columns about best and advised values when nothing has them."""
+    head = ["Per cell", "Min", "Mean", "Max", "Best", "Advised", "Cells above"]
+    return head if any(q["best"] is not None or "advised" in q for q in c["quality"]) else head[:4]
+
+
 CSS = """
 figure.mesh{margin:8px 0 18px} figure.mesh img{max-width:100%;height:auto;display:block;background:#fff;border:1px solid var(--line);border-radius:6px}
 figure.mesh figcaption{color:var(--muted);font-size:12px;margin-bottom:4px}
@@ -214,9 +221,10 @@ figure.mesh figcaption{color:var(--muted);font-size:12px;margin-bottom:4px}
 class Viewer:
     """One tool: its name, reader and texts, and everything a modelvue tool offers."""
 
-    def __init__(self, tool, title, read, pick, suffixes, about, path_help, quality_note=""):
+    def __init__(self, tool, title, read, pick, suffixes, about, path_help, quality_note="", values_title="Grid quality", render_map=None):
         self.tool, self.app, self.read_mesh, self.pick = tool, title, read, pick
         self.suffixes, self.about, self.path_help, self.quality_note = suffixes, about, path_help, quality_note
+        self.values_title, self.render_map = values_title, render_map      # render_map(mesh) -> page, for --map
         # what the window asks for
         self.errors = (MeshError, ValueError, KeyError, IndexError)
         self.filter = f"Models and grids ({' '.join('*' + s for s in suffixes)});;All files (*)"
@@ -306,6 +314,7 @@ class Viewer:
                 continue
             c.update(describe_mesh(scene.mesh, scene))
             if len(found) == 1:
+                c["name"] = scene.mesh.label or name
                 c["_scene"] = scene         # for the pictures; with several, they are read again to save memory
             meshes.append(c)
         return {"root": str(root), "name": root.name if root.is_dir() else root.stem, "meshes": meshes, "notes": notes}
@@ -340,8 +349,8 @@ class Viewer:
         text_table(["Group", "Name", "Type", "Count"], [[p["group"], p["name"], p["type"], f"{p['count']:,}"] for p in c["parts"]],
                    maxw=40, limit=None if full else 25)
         if c["quality"]:
-            h2("Grid quality")
-            text_table(QUALITY_HEAD, _quality_rows(c), maxw=26)
+            h2(self.values_title)
+            text_table(_quality_head(c), _quality_rows(c), maxw=26)
         if full:
             for q in c["quality"]:
                 if "histogram" in q:
@@ -369,7 +378,7 @@ class Viewer:
         for name in scene.metrics:
             v = scene.metric(name)
             low, high = np.nanmin(v), np.nanmax(v)
-            if name not in (BED, ORTHO) or not high - low > 1e-6 * max(abs(high), abs(low), 1e-3):
+            if name not in scene.mesh.pictures or not high - low > 1e-6 * max(abs(high), abs(low), 1e-3):
                 continue                                # all cells alike: nothing to see
             lim = scene.limits(name)
             t = np.clip((v - lim[0]) / (lim[1] - lim[0]), 0, 1)
@@ -401,11 +410,12 @@ class Viewer:
         add("parts", "On the map", _table(["Group", "Name", "Type", "Count"], [[_e(p["group"]), _e(p["name"]), _e(p["type"]), f"{p['count']:,}"]
                                                                                 for p in c["parts"]]), str(len(c["parts"])))
         if c["quality"]:
-            body = _table(QUALITY_HEAD, [[_e(v) for v in r] for r in _quality_rows(c)], sortable=False)
+            head = _quality_head(c)
+            body = _table(head, [[_e(v) for v in r[:len(head)]] for r in _quality_rows(c)], sortable=False)
             for q in c["quality"]:
                 if "histogram" in q:
                     body += f"<h4>{_e(q['name'])}, cells per range</h4>" + svg_bars(*zip(*_bins(q)))
-            add("quality", "Grid quality", body + (f'<p class="muted">{_e(self.quality_note)}</p>' if self.quality_note else ""))
+            add("quality", self.values_title, body + (f'<p class="muted">{_e(self.quality_note)}</p>' if self.quality_note else ""))
         return "".join(out), present
 
     def render_html(self, cfg) -> str:
@@ -433,6 +443,15 @@ class Viewer:
         root = Path(root)
         return root / f"{root.name}_grid.html" if root.is_dir() else root.with_name(f"{root.stem}_grid.html")
 
+    def write_map(self, cfg, out="", open_browser=True):
+        """Zoomable map of one grid (default file: <name>_mesh.html beside it)."""
+        c = cfg["meshes"][0]
+        if len(cfg["meshes"]) > 1:
+            sys.exit(f"--map shows one grid and {len(cfg['meshes'])} were found. Choose one with --mesh NAME, e.g. --mesh \"{c['name']}\"")
+        path = Path(c["path"])
+        html = self.render_map(c["_scene"].mesh)
+        return write_page(html, Path(out) if out else path.with_name(f"{path.stem}_mesh.html"), open_browser)
+
     # ---- window and command line ----------------------------------------
     def view(self, path="."):
         """Open the interactive window; returns when it is closed."""
@@ -455,17 +474,25 @@ class Viewer:
         ap.add_argument("--html", nargs="?", const="", metavar="FILE",
                         help="write a webpage with pictures and open it in the browser, instead of the window "
                              "(default file: <name>_grid.html beside the model)")
-        ap.add_argument("--no-browser", action="store_true", help="with --html, write the page but don't open it")
+        if self.render_map:
+            ap.add_argument("--map", nargs="?", const="", metavar="FILE",
+                            help="write a zoomable map of every cell and open it in the browser, instead of the window "
+                                 "(default file: <name>_mesh.html beside the model)")
+        ap.add_argument("--no-browser", action="store_true", help=f"with --html{' or --map' if self.render_map else ''}, write the page but don't open it")
         a = ap.parse_args(argv)
-        if not (a.info or a.all or a.only or a.json or a.html is not None):
+        to_map = getattr(a, "map", None)
+        if not (a.info or a.all or a.only or a.json or a.html is not None or to_map is not None):
             if not Path(a.path).exists():
                 ap.error(f"{a.path} does not exist")
             return self.view(a.path)
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(errors="replace")        # names and units on a non-Unicode console
         cfg = self.build_config(a.path, a.only)
+        if to_map is not None:
+            self.write_map(cfg, to_map, open_browser=not a.no_browser)
         if a.html is None:
-            self.show(cfg, a.all)
+            if to_map is None or a.info or a.all:
+                self.show(cfg, a.all)
         else:
             self.write_html(cfg, Path(a.html) if a.html else self.default_html(cfg["root"]), open_browser=not a.no_browser)
         if a.json:

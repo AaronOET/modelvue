@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.0] - 2026-12-27
+
+### Added
+
+- `sfmsh`: grid of a SFINCS model (`sfincs.inp`, or a quadtree `.nc` alone) - regular (binary or ASCII) and quadtree grids, rotated or not; cells by mask, bed level, subgrid levels, Manning, infiltration, boundary points, discharges, observation points, cross-sections, thin dams, weirs and drainage structures. Opens the interactive window of the other mesh viewers; `--info` prints instead, and `--html` writes a report with pictures. Install with `pip install "modelvue[mesh]"`.
+- `sfmsh --map` writes a self-contained, zoomable browser map of every cell.
+
+---
+
 ## [0.7.0] - 2026-12-27
 
 ### Added

@@ -1,6 +1,6 @@
-"""Horizontal model grids (Delft3D 4 and Delft3D FM): cells, bed level, lines and points on the map, grid quality.
+"""Horizontal model grids (Delft3D 4, Delft3D FM and SFINCS): cells, bed level, lines and points on the map, grid quality.
 
-Shared by d3d4msh, dfm12msh and dfm23msh. Needs numpy; no GUI code.
+Shared by d3d4msh, dfm12msh, dfm23msh and sfmsh. Needs numpy; no GUI code.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ class Feature:
     count: int = 0                              # items; default from labels, points or segments
     on: bool = True
     tip: str = ""
+    color: str = ""                             # default: the next one of the palette
 
     def __post_init__(self):
         for k, shape in (("points", (-1, 2)), ("segments", (-1, 2, 2))):
@@ -64,12 +65,16 @@ def polylines(lines):
 class GridMesh:
     """Polygon cells in CSR form: cell ``i`` has the nodes ``nodes[offsets[i]:offsets[i + 1]]``."""
 
+    pictures = (BED, ORTHO)             # metrics that the report draws
+    label = ""                          # heading of a report on this grid alone; default: the file name
+
     def __init__(self, path, title, program, xy, offsets, nodes):
         self.path, self.title, self.program = Path(path), title, program
         self.xy = np.asarray(xy, float).reshape(-1, 2)
         self.offsets, self.nodes = np.asarray(offsets, np.int64), np.asarray(nodes, np.int64)
         self.n_points, self.n_cells = len(self.xy), len(self.offsets) - 1
         self.zones = [("Grid cells", "2D")]                    # (name, type)
+        self.zone_colors = []           # one per zone; default: pale colours
         self.cell_zone = np.zeros(self.n_cells, np.int64)
         self.features: list[Feature] = []
         self.bed = None                 # one value per cell, positive up
@@ -77,6 +82,7 @@ class GridMesh:
         self.spherical = False
         self.guide = {}                 # metric -> largest advised value
         self.extra = {}                 # metric -> values that a reader brings along
+        self.units = {}                 # metric -> unit, for those of the reader
         self.facts = []                 # (label, value) for the summary
         self.layers = []                # (label, value) about the vertical
         self.warnings = []

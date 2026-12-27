@@ -18,6 +18,7 @@ Tools (each is a module and a command of the same name):
     d3d4msh     grid of a Delft3D 4 (Delft3D-FLOW) model (needs numpy)
     dfm12msh    grid of a Delft3D FM 1D2D model (needs numpy)
     dfm23msh    grid of a Delft3D FM 2D / 3D model (needs numpy)
+    sfmsh       grid of a SFINCS model (needs numpy)
 
 Every tool module offers ``build_config(path, ...)``, ``show(cfg)`` and
 ``write_html(cfg, out)``. ``load`` / ``show`` / ``report`` below pick the tool
@@ -27,7 +28,7 @@ from the path.
 import importlib
 from pathlib import Path
 
-__version__ = '0.7.0'
+__version__ = '0.8.0'
 
 __all__ = [
     'dfmvue',
@@ -45,6 +46,7 @@ __all__ = [
     'd3d4msh',
     'dfm12msh',
     'dfm23msh',
+    'sfmsh',
     'describe',
     'cli',
     'detect',
@@ -71,7 +73,7 @@ from .detection import ENGINES, detect
 
 
 def __getattr__(name):
-    if name in ('flovue', 'ansmsh', 'd3d4msh', 'dfm12msh', 'dfm23msh'):
+    if name in ('flovue', 'ansmsh', 'd3d4msh', 'dfm12msh', 'dfm23msh', 'sfmsh'):
         return importlib.import_module(f'.{name}', __name__)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

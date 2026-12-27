@@ -260,6 +260,27 @@ TOOL_DESCRIPTIONS = {
             dfm23msh --info FlowFM.mdu --all   # with the quality distribution
             dfm23msh FlowFM.mdu --html
     """,
+    'sfmsh': """
+        View the grid of a SFINCS model.
+
+        Opens an interactive window; --info prints the details instead.
+        Reads sfincs.inp and the files it names: regular grid (index and mask,
+        binary or ASCII) or quadtree grid (qtrfile), rotated or not; bed level,
+        subgrid levels, Manning and infiltration per cell; boundary points,
+        discharge points, observation points, cross-sections, thin dams, weirs
+        and drainage structures; or a quadtree file alone. Cells have their
+        (m,n) numbers. The model does not need to have been run.
+        --map writes a zoomable browser map of every cell, for sharing.
+        Needs numpy (netCDF4 for NetCDF-4 files); the window needs
+        pip install "modelvue[mesh]".
+
+        Examples:
+            sfmsh                              # window on the current folder
+            sfmsh model/sfincs.inp
+            sfmsh --info model                 # print, no window
+            sfmsh model --html                 # report with pictures
+            sfmsh model --map                  # zoomable map in the browser
+    """,
 }
 
 GENERAL = """

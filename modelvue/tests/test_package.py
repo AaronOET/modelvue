@@ -455,7 +455,7 @@ def test_ansmsh_opens_window_by_default(fluent_msh, monkeypatch, capsys):
 
 
 # --------------------------------------------------------------------------- Delft3D grids
-GRID_TOOLS = ["d3d4msh", "dfm12msh", "dfm23msh"]
+GRID_TOOLS = ["d3d4msh", "dfm12msh", "dfm23msh", "sfmsh"]
 
 
 def _parts(c):
@@ -644,3 +644,101 @@ def test_grid_errors(d3d4_model, tmp_path):
     bad.write_bytes(b"nothing")
     with pytest.raises(SystemExit, match="could not be read"):
         dfm23msh.main([str(bad), "--info"])
+
+
+# --------------------------------------------------------------------------- SFINCS grids
+def test_sfmsh_regular(sf_model, tmp_path, capsys):
+    np = pytest.importorskip("numpy")
+    from modelvue import sfmsh
+    assert detect(sf_model) == "sfvue"                                  # the grid viewer is asked for by name
+    cfg = modelvue.load(sf_model, tool="sfmsh")
+    c = cfg["meshes"][0]
+    assert (c["name"], c["elements"], c["nodes"], c["edges"]) == ("event01", 23, 34, 56)
+    assert c["shapes"] == {"10 m cell": 23} and c["facts"]["Grid size"] == "6 x 4 (mmax x nmax)"
+    parts = _parts(c)
+    assert (parts["Active cells"][2], parts["Water level boundary cells"][2], parts["Outflow boundary cells"][2]) == (16, 4, 3)
+    assert parts["Water level boundary points"][2] == 2 and parts["Discharge points"][2] == 1 and parts["Observation points"][2] == 2
+    assert parts["Thin dams"][2] == parts["Weirs"][2] == parts["Cross-sections"][2] == 1
+    assert c["warnings"] == ["discharge points outside the active cells: 1", "manningfile 'missing.man' not found"]
+    assert [q["name"] for q in c["quality"]] == ["Bed level (m)", "Cell size (m)"]
+
+    m = sfmsh.read_mesh(sf_model / "sfincs.inp")
+    assert m.cell_name(5) == "cell (2,2)" and m.bed[5] == 1 and np.allclose(m.centroids[5], [1015, 2015])
+    assert m.cells_at([(1015, 2015), (1055, 2035), (900, 2000)]).tolist() == [5, -1, -1]
+    assert np.allclose(m.centroids[:, 0], 1005 + 10 * m.metric("Bed level"))    # the bed level is the column number
+    assert (m.edges[1][:, 1] >= 0).sum() == 36
+    assert _feature(m, "Thin dams").segments.shape == (2, 2, 2)
+
+    modelvue.show(cfg, full=True)
+    out = capsys.readouterr().out
+    assert "Cell values" in out and "Advised" not in out
+    html = modelvue.report(cfg, tmp_path / "g.html").read_text(encoding="utf-8")
+    assert html.count("data:image/png;base64,") == 2                    # grid and bed level; all cells have one size
+
+
+def test_sfmsh_ascii_rotated(sf_model, sf_asc_model):
+    np = pytest.importorskip("numpy")
+    from modelvue import sfmsh
+    m = sfmsh.read_mesh(sf_asc_model)
+    assert m.n_cells == 23 and (m.cell_n[0], m.cell_m[0]) == (1, 2)     # cell (1,1) is inactive
+    assert m.bed.tolist() == (m.cell_n + m.cell_m - 2).tolist()
+    a = np.radians(30)
+    assert np.allclose(m.centroids[0], [1000 + 15 * np.cos(a) - 5 * np.sin(a), 2000 + 15 * np.sin(a) + 5 * np.cos(a)])
+    assert m.cells_at(m.centroids).tolist() == list(range(23))
+    assert [x["name"] for x in sfmsh.build_config(str(sf_model.parent))["meshes"]] == ["asc_model / sfincs.inp", "event01 / sfincs.inp"]
+
+
+def test_sfmsh_quadtree(sf_quadtree):
+    np = pytest.importorskip("numpy")
+    from modelvue import sfmsh
+    c = sfmsh.build_config(str(sf_quadtree))["meshes"][0]
+    assert c["shapes"] == {"20 m cell": 4, "10 m cell": 4} and c["facts"]["Grid"] == "quadtree, 2 levels" and c["facts"]["EPSG"] == "3826"
+    assert c["warnings"] == ["observation points outside the active cells: inactive"]
+    assert [q["name"] for q in c["quality"]] == ["Bed level (m)", "Highest bed level (m)", "Bed level range (m)", "Infiltration rate (mm/h)",
+                                                 "Cell size (m)"]
+    m = sfmsh.read_mesh(sf_quadtree)
+    assert m.bed.tolist() == [0, 1, 2, 3, 5, 6, 7, 8]                   # subgrid levels, without the inactive cell
+    assert np.allclose(m.metric("Cell size"), [20] * 4 + [10] * 4) and np.allclose(m.metric("Bed level range"), 2)
+    assert m.cell_name(4) == "cell (3,1) of level 2" and np.allclose(m.centroids[4], [95, 225])       # x goes north
+    assert m.cells_at(m.centroids).tolist() == list(range(8)) and m.cells_at([(95, 225)]).tolist() == [4]
+    # neighbours share whole edges also where the cell size changes: 2 between large, 4 between small, 2 + 2 + 2 between them
+    cells = m.edges[1]
+    inner = cells[cells[:, 1] >= 0]
+    assert len(inner) == 12 and (m.level[inner].sum(1) == 1).sum() == 6
+    alone = sfmsh.read_mesh(sf_quadtree / "sfincs.nc")
+    assert alone.n_cells == 8 and set(alone.bed) == {-1} and alone.bed_source == "sfincs.nc"
+
+
+def test_sfmsh_map(sf_quadtree, sf_model, tmp_path, capsys):
+    np = pytest.importorskip("numpy")
+    import base64
+    import gzip
+    from modelvue import sfmsh
+    sfmsh.main([str(sf_quadtree), "--map", "--no-browser"])
+    assert "SFINCS GRID" not in capsys.readouterr().out
+    html = (sf_quadtree / "sfincs_mesh.html").read_text(encoding="utf-8")
+    data = json.JSONDecoder().raw_decode(html, html.index("const D=") + 8)[0]
+    assert data["name"] == "tree" and data["grid"]["levels"] == 2 and data["grid"]["uv"] == 12
+    n = np.frombuffer(gzip.decompress(base64.b64decode(data["cells"][1])), "<i4")
+    assert n.tolist() == [0, 1, 1, 0, 0, 1, 0, 1]
+    assert [f["label"] for f in data["fields"]][0] == "Lowest bed level in cell" and data["layers"][0]["items"][0]["name"] == "in the small cell"
+    with pytest.raises(SystemExit, match="Choose one with --mesh"):
+        sfmsh.main([str(tmp_path), "--map", "--no-browser"])
+    sfmsh.main([str(tmp_path), "--mesh", "event01", "--map", str(tmp_path / "one.html"), "--no-browser"])
+    assert '"name": "event01"' in (tmp_path / "one.html").read_text(encoding="utf-8")
+
+
+def test_sfmsh_errors(sf_model, sf_quadtree):
+    pytest.importorskip("numpy")
+    from modelvue import sfmsh
+    (sf_model / "sfincs.dep").write_bytes(b"1234")
+    m = sfmsh.read_mesh(sf_model)
+    assert m.bed is None and "1 values for 23 cells" in m.warnings[0]
+    (sf_model / "sfincs.msk").write_bytes(b"12")
+    with pytest.raises(SystemExit, match="do not match"):
+        sfmsh.main([str(sf_model), "--info"])
+    with pytest.raises(SystemExit, match="not a SFINCS quadtree"):
+        sfmsh.main([str(sf_quadtree / "sub.nc"), "--info"])
+    (sf_quadtree / "sfincs.nc").rename(sf_quadtree / "gone.nc")
+    with pytest.raises(SystemExit, match="qtrfile 'sfincs.nc' not found"):
+        sfmsh.main([str(sf_quadtree), "--info"])

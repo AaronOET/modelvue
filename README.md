@@ -9,7 +9,7 @@ their configuration, in the terminal or as a self-contained HTML report.
 pip install -e .
 pip install -e ".[modflow]"    # + flopy, numpy, matplotlib for flovue
 pip install -e ".[ansmsh]"     # + numpy, h5py, and pyvista / PySide6 for the ansmsh window
-pip install -e ".[mesh]"       # + numpy, netCDF4, pyvista / PySide6 for d3d4msh, dfm12msh, dfm23msh
+pip install -e ".[mesh]"       # + numpy, netCDF4, pyvista / PySide6 for d3d4msh, dfm12msh, dfm23msh, sfmsh
 pip install -e ".[all]"        # + netCDF4 for NetCDF-4 map / his / xboutput files
 ```
 
@@ -33,9 +33,10 @@ library (classic NetCDF-3 files are read by a built-in reader); numpy makes them
 - **d3d4msh**: Grid of a Delft3D 4 model: bed level, boundaries, dams, observation points, grid quality, window
 - **dfm12msh**: Grid of a Delft3D FM 1D2D model: 2D cells, 1D network, 1D2D links, structures, grid quality, window
 - **dfm23msh**: Grid of a Delft3D FM 2D/3D model: cells, boundaries, structures, weirs, layers, grid quality, window
+- **sfmsh**: Grid of a SFINCS model, regular or quadtree: mask, bed level, infiltration, boundaries, structures, window, browser map
 - **modelvue**: Detect the model type of a file or folder and run the matching tool
 
-Every tool prints to the terminal by default, except the mesh viewers (`ansmsh`, `d3d4msh`, `dfm12msh`, `dfm23msh`), which open a window (`--info` prints). `--html [FILE]` writes an HTML report instead
+Every tool prints to the terminal by default, except the mesh viewers (`ansmsh`, `d3d4msh`, `dfm12msh`, `dfm23msh`, `sfmsh`), which open a window (`--info` prints). `--html [FILE]` writes an HTML report instead
 and opens it in the browser (`--no-browser` to skip that); `--json FILE` also dumps the
 configuration to JSON.
 
@@ -358,6 +359,42 @@ NetCDF-4 files. In scripts:
 from modelvue.dfm23msh import read_mesh
 m = read_mesh("FlowFM.mdu")
 q = m.metric("Orthogonality")          # one value per cell
+```
+
+### sfmsh
+
+Grid of a SFINCS model, in the same window. SFINCS is not needed, the model does not need to have
+been run, and it is never changed.
+
+- **Grids**: regular (`indexfile` and `mskfile`, binary or ASCII) and quadtree (`qtrfile`), rotated
+  or not. Cells are shown by mask: active, water level boundary, outflow boundary and so on.
+- **Values per cell**: bed level, or with subgrid tables the lowest and highest level in the cell
+  and their difference; Manning, infiltration and other per-cell inputs; cell size.
+- **On the map**: water level boundary points, discharge points, drainage structures, thin dams,
+  weirs, cross-sections and observation points. Points outside the active cells are reported.
+- Click a cell for its SFINCS numbers (m,n), counted from 1, and its values. On a quadtree grid the
+  numbers count per level, level 1 being the coarsest.
+
+`--map` writes a single web page with a zoomable map of every cell. It works offline and needs no
+Python, so it can be sent to others.
+
+```bash
+sfmsh                                  # window on the current folder
+sfmsh 201907_Danas                     # a model folder, or its sfincs.inp
+sfmsh sfincs.nc                        # a quadtree grid without its model
+sfmsh --info 201907_Danas              # print the details, no window
+sfmsh 201907_Danas --html              # HTML report with pictures
+sfmsh 201907_Danas --map               # zoomable map in the browser
+sfmsh runs --mesh Gaemi --map          # one model of many below a folder
+```
+
+`modelvue PATH` runs `sfvue` for a SFINCS model; call `sfmsh` for its grid. In scripts:
+
+```python
+from modelvue.sfmsh import read_mesh
+m = read_mesh("201907_Danas/sfincs.inp")
+z = m.metric("Bed level")              # one value per active cell
+row = m.cells_at([(173933, 2512890)])  # active cell at a point, -1 if there is none
 ```
 
 ## Python API

@@ -22,9 +22,10 @@ ENGINES = {
     "d3d4msh": "Delft3D 4 (Delft3D-FLOW) grid (.mdf, .grd) - needs numpy",
     "dfm12msh": "Delft3D FM 1D2D grid (.mdu, .dsproj, _net.nc) - needs numpy",
     "dfm23msh": "Delft3D FM 2D/3D grid (.mdu, .dsproj, _net.nc) - needs numpy",
+    "sfmsh": "SFINCS grid (sfincs.inp, quadtree .nc) - needs numpy",
 }
 
-_MESH_TOOLS = ("ansmsh", "d3d4msh", "dfm12msh", "dfm23msh")
+_MESH_TOOLS = ("ansmsh", "d3d4msh", "dfm12msh", "dfm23msh", "sfmsh")
 
 EPANET_OUT_MAGIC = 516114521
 SWMM_OUT_MAGIC = 516114522

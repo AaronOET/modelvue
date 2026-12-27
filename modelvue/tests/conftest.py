@@ -581,6 +581,26 @@ def sf_asc_model(tmp_path):
     return m
 
 
+@pytest.fixture
+def sf_quadtree(tmp_path):
+    """Quadtree model: 3 x 2 cells of 20 m, the middle one of the lower row split in four, one inactive; turned 90 degrees."""
+    m = tmp_path / "tree"
+    m.mkdir()
+    (m / "sfincs.inp").write_text("qtrfile = sfincs.nc\nepsg = 3826\ntref = 20200101 000000\nobsfile = sfincs.obs\n"
+                                  "inftype = c2d\ninffile = inf.nc\nsbgfile = sub.nc\n")
+    #        level, n, m, mask
+    cells = [(1, 1, 1, 2), (1, 2, 1, 1), (1, 2, 2, 1), (1, 1, 3, 1), (1, 2, 3, 0), (2, 1, 3, 1), (2, 2, 3, 1), (2, 1, 4, 1), (2, 2, 4, 1)]
+    _nc3(m / "sfincs.nc", [("f", len(cells))],
+         [(k, ["f"], "i", [c[i] for c in cells], {}) for i, k in enumerate(("level", "n", "m", "mask"))]
+         + [("z", ["f"], "f", [-1.0] * len(cells), {})],
+         {"x0": 100.0, "y0": 200.0, "dx": 20.0, "dy": 20.0, "rotation": 90.0, "nmax": 2, "mmax": 3, "nr_levels": 2})
+    _nc3(m / "sub.nc", [("np", len(cells))], [("z_zmin", ["np"], "f", [float(k) for k in range(9)], {}),
+                                              ("z_zmax", ["np"], "f", [k + 2.0 for k in range(9)], {})])
+    _nc3(m / "inf.nc", [("f", len(cells))], [("qinf", ["f"], "f", [5.0] * len(cells), {})])
+    (m / "sfincs.obs").write_text('95.0 225.0 "in the small cell"\n70.0 250.0 "inactive"\n')
+    return m
+
+
 # --------------------------------------------------------------------------- ANSYS meshes
 FLUENT_2D = """(0 "two unit squares")
 (2 2)
