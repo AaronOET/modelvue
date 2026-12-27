@@ -339,3 +339,116 @@ def test_sfincs_inp_not_swmm(sf_model, swmm_inp, epanet_inp):
     assert looks_sfincs(sf_model / "sfincs.inp")
     assert not looks_sfincs(swmm_inp) and not looks_sfincs(epanet_inp)
     assert detect(swmm_inp) == "swmmvue" and detect(epanet_inp) == "epanetvue"
+
+
+# --------------------------------------------------------------------------- ANSYS meshes
+def test_ansmsh_fluent(fluent_msh, tmp_path, capsys):
+    pytest.importorskip("numpy")
+    from modelvue import ansmsh
+    assert detect(fluent_msh) == "ansmsh"
+    cfg = modelvue.load(fluent_msh)
+    c = cfg["meshes"][0]
+    assert (c["program"], c["dimension"], c["nodes"], c["elements"], c["faces"]) == ("Fluent", 2, 6, 2, 7)
+    assert c["shapes"] == {"quadrilateral": 2} and c["size"] == [2, 1] and c["warnings"] == []
+    assert [(z["name"], z["type"], z["faces"]) for z in c["face_zones"]] == [
+        ("default-interior", "interior", 1), ("inlet", "velocity-inlet", 1), ("walls", "wall", 5)]
+    q = {x["name"]: x for x in c["quality"]}
+    assert q["Orthogonal quality"]["min"] == pytest.approx(1) and q["Orthogonal quality"]["histogram"][-1] == 2
+    assert q["Equiangle skewness"]["max"] == pytest.approx(0) and q["Cell volume"]["mean"] == pytest.approx(1)
+    modelvue.show(cfg, full=True)
+    assert "velocity-inlet" in capsys.readouterr().out
+    html = modelvue.report(cfg, tmp_path / "f.html").read_text(encoding="utf-8")
+    assert html.count("data:image/png;base64,") == 1 and "inlet" in html
+    json.dumps(ansmsh.strip_private(cfg))               # plain numbers only, no numpy types
+
+
+def test_ansmsh_fluent_gz(fluent_msh):
+    pytest.importorskip("numpy")
+    import gzip
+    gz = fluent_msh.with_name("FFF-1-00010.msh.gz")
+    gz.write_bytes(gzip.compress(fluent_msh.read_bytes()))
+    fluent_msh.with_name("FFF-1-00005.msh.gz").write_bytes(b"\x1f\x8b broken older save")
+    meshes = modelvue.load(fluent_msh.parent)["meshes"]
+    assert [m["name"] for m in meshes] == ["FFF-1-00010.msh.gz  (latest of 2)", "FFF.msh"]
+    assert meshes[0]["elements"] == 2 and len(meshes[0]["older_saves"]) == 1
+
+
+def test_ansmsh_workbench(wb_project, tmp_path, capsys):
+    pytest.importorskip("numpy")
+    from modelvue import ansmsh
+    dat = wb_project.parent / "beam_files" / "dp0" / "SYS" / "MECH" / "ds.dat"
+    assert detect(wb_project) == detect(wb_project.parent) == detect(dat) == "ansmsh"
+    cfg = modelvue.load(wb_project)
+    c = cfg["meshes"][0]
+    assert (c["program"], c["nodes"], c["elements"], c["shapes"]) == ("Mechanical", 12, 2, {"hexahedron": 2})
+    assert c["unit"] == "mm" and c["size"] == [2, 1, 1]                 # the file is in metres
+    assert c["bodies"] == [{"name": "Beam", "type": "SOLID185", "material": 1, "elements": 2}]
+    assert [(r["name"], r["group"], r["faces"], r["nodes"]) for r in c["regions"]] == [
+        ("Pressure: 500 Pa", "Supports and loads", 1, 4), ("Fixed Supports", "Supports and loads", 1, 4)]
+    q = {x["name"]: x for x in c["quality"]}
+    assert q["Element quality"]["min"] == pytest.approx(1) and q["Volume (mm³)"]["mean"] == pytest.approx(1)
+    html = modelvue.report(cfg, tmp_path / "w.html").read_text(encoding="utf-8")
+    assert html.count("data:image/png;base64,") == 2                    # outside and cut
+    # reports are never put inside the project
+    assert ansmsh.default_html(dat) == ansmsh.default_html(wb_project) == wb_project.with_name("beam_config.html")
+    both = modelvue.load(wb_project.parent)
+    assert len(both["meshes"]) == 1 and len(both["notes"]) == 1 and "empty" in both["notes"][0]
+    modelvue.show(both)
+    assert "Pressure: 500 Pa" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="No mesh matches"):
+        ansmsh.build_config(str(wb_project), only="nothing")
+
+
+def test_ansmsh_picture(wb_project):
+    np = pytest.importorskip("numpy")
+    from modelvue.ansmsh import open_scene
+    from modelvue.ansmsh.picture import draw
+    scene = open_scene(wb_project.parent / "beam_files" / "dp0" / "SYS" / "MECH" / "ds.dat")
+    raw, w, h, keys = draw(scene, 300, 300)
+    img = np.frombuffer(raw, np.uint8).reshape(h, 1 + 4 * w)[:, 1:].reshape(h, w, 4)
+    assert ("body", 0) in keys and ("region", 0) in keys
+    # an isometric box is a hexagon: its middle is solid, the corners of the picture are empty
+    assert img[h // 2, w // 2, 3] == 255 and img[0, 0, 3] == 0 and img[-1, -1, 3] == 0
+    # area of the projected 2 x 1 x 1 box: (ab + bc + ca) / sqrt(3), at the scale that spans the width
+    zoom = (img[:, :, 3].max(0) > 0).sum() / (3 / 2 ** 0.5)
+    assert (img[:, :, 3] / 255).sum() == pytest.approx(5 / 3 ** 0.5 * zoom ** 2, rel=0.03)
+
+
+def test_ansmsh_not_confused(fluent_msh, of_org_case, tmp_path):
+    # Gmsh also writes .msh and SOBEK .cas; a Fluent mesh in an OpenFOAM case is an input of that case
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "gmsh.msh").write_text("$MeshFormat\n4.1 0 8\n$EndMeshFormat\n")
+    (other / "STATUS.CAS").write_text("SOBEK\n")
+    with pytest.raises(ValueError, match="no supported model"):
+        detect(other)
+    (of_org_case / "elbow.msh").write_bytes(fluent_msh.read_bytes())
+    assert detect(of_org_case) == "ofvue"
+
+
+def test_ansmsh_cli(fluent_msh, tmp_path, capsys):
+    pytest.importorskip("numpy")
+    js, html = tmp_path / "c.json", tmp_path / "c.html"
+    assert cli.main([str(fluent_msh), "--json", str(js), "--html", str(html), "--no-browser"]) == 0
+    assert json.loads(js.read_text(encoding="utf-8"))["meshes"][0]["elements"] == 2 and html.exists()
+    from modelvue import ansmsh
+    bad = tmp_path / "bad.msh"
+    bad.write_text("(0 \"nothing\")\n")
+    with pytest.raises(SystemExit, match="could not be read"):
+        ansmsh.main([str(bad), "--info"])
+
+
+def test_ansmsh_opens_window_by_default(fluent_msh, monkeypatch, capsys):
+    pytest.importorskip("numpy")
+    from modelvue import ansmsh
+    opened = []
+    monkeypatch.setattr(ansmsh, "view", opened.append)
+    ansmsh.main([])
+    ansmsh.main([str(fluent_msh)])
+    assert opened == [".", str(fluent_msh)]
+    for option in (["--info"], ["--all"], ["--mesh", "FFF"]):
+        ansmsh.main([str(fluent_msh), *option])
+        assert "ANSYS MESH: FFF.msh" in capsys.readouterr().out
+    assert len(opened) == 2
+    with pytest.raises(SystemExit):
+        ansmsh.main(["no_such_file.msh"])

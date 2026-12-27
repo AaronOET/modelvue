@@ -579,3 +579,71 @@ def sf_asc_model(tmp_path):
     (m / "sfincs.dep").write_text("\n".join(" ".join(str(n + mm) for mm in range(6)) for n in range(4)) + "\n")
     _sf_text_inputs(m)
     return m
+
+
+# --------------------------------------------------------------------------- ANSYS meshes
+FLUENT_2D = """(0 "two unit squares")
+(2 2)
+(10 (0 1 6 0 2))
+(12 (0 1 2 0))
+(13 (0 1 7 0))
+(10 (1 1 6 1 2)(
+0 0
+1 0
+2 0
+0 1
+1 1
+2 1
+))
+(12 (2 1 2 1 3))
+(13 (3 1 1 2 2)(
+2 5 1 2
+))
+(13 (4 2 2 a 2)(
+4 1 1 0
+))
+(13 (5 3 7 3 2)(
+1 2 1 0
+5 4 1 0
+2 3 2 0
+3 6 2 0
+6 5 2 0
+))
+(45 (2 fluid water)())
+(45 (3 interior default-interior)())
+(45 (4 velocity-inlet inlet)())
+(45 (5 wall walls)())
+"""
+
+
+@pytest.fixture
+def fluent_msh(tmp_path):
+    """Fluent text mesh: two quadrilateral cells side by side."""
+    f = tmp_path / "fluent" / "FFF.msh"
+    f.parent.mkdir()
+    f.write_text(FLUENT_2D)
+    return f
+
+
+@pytest.fixture
+def wb_project(tmp_path):
+    """Workbench project: two brick elements in metres, a pressure, a fixed face; and a system that was not solved."""
+    nodes = [(x, y, z) for x in (0, 1, 2) for y in (0, 1) for z in (0, 1)]
+    num = {p: k + 1 for k, p in enumerate(nodes)}
+    out = ["/title,Beam--Static Structural (A5)", "/units,MKS", "/com,*********** Nodes ***********", "nblock,3", "(1i9,3e20.9e3)"]
+    out += [f"{k:9d}" + "".join(f"{v / 1000:20.9e}" for v in p) for p, k in num.items()]
+    out += ["-1", '/com,*********** Elements for Body 1 "Beam" ***********', "et,1,185", "eblock,19,solid,,2", "(19i9)"]
+    for e in (0, 1):
+        c = [num[e + a, b, z] for z in (0, 1) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        out.append("".join(f"{v:9d}" for v in [1, 1, 1, 1, 0, 0, 0, 0, 8, 0, e + 1, *c]))
+    out += ["-1", '/com,*********** Create "Pressure" ***********', "et,2,154", "eblock,10,,,1", "(15i9)",
+            "".join(f"{v:9d}" for v in [3, 2, 2, 2, 0, *(num[2, b, z] for b, z in ((0, 0), (1, 0), (1, 1), (0, 1)))]), "-1",
+            "esel,s,type,,2", "sf,all,pres,500", '/com,*********** Fixed Supports ***********',
+            "CMBLOCK,_FIXEDSU,NODE,        4", "(8i10)", "".join(f"{num[0, b, z]:10d}" for b in (0, 1) for z in (0, 1)), ""]
+    p = tmp_path / "wb" / "beam.wbpj"
+    mech = p.parent / "beam_files" / "dp0" / "SYS" / "MECH"
+    mech.mkdir(parents=True)
+    p.write_text("<Project/>")
+    (mech / "ds.dat").write_text("\n".join(out))
+    (p.parent / "empty.wbpj").write_text("<Project/>")
+    return p

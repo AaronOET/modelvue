@@ -8,6 +8,7 @@ their configuration, in the terminal or as a self-contained HTML report.
 ```bash
 pip install -e .
 pip install -e ".[modflow]"    # + flopy, numpy, matplotlib for flovue
+pip install -e ".[ansmsh]"     # + numpy, h5py, and pyvista / PySide6 for the ansmsh window
 pip install -e ".[all]"        # + netCDF4 for NetCDF-4 map / his / xboutput files
 ```
 
@@ -27,9 +28,10 @@ library (classic NetCDF-3 files are read by a built-in reader); numpy makes them
 - **f3dvue**: Configuration of a FLOW-3D simulation: physics, mesh, boundaries, geometry (STL), initial fluid, run history
 - **ofvue**: Configuration of an OpenFOAM case, telling OpenFOAM.org from OpenFOAM.com: mesh, fields and BCs, numerics, results, logs
 - **sfvue**: Configuration of a SFINCS model: grid and mask, inputs and forcing, structures, map / his results, run log
+- **ansmsh**: Meshes of ANSYS Fluent and Workbench (Mechanical) projects: zones, loads, quality, pictures, 3D window
 - **modelvue**: Detect the model type of a file or folder and run the matching tool
 
-Every tool prints to the terminal by default. `--html [FILE]` writes an HTML report instead
+Every tool prints to the terminal by default, except `ansmsh`, which opens a window (`--info` prints). `--html [FILE]` writes an HTML report instead
 and opens it in the browser (`--no-browser` to skip that); `--json FILE` also dumps the
 configuration to JSON.
 
@@ -266,6 +268,48 @@ sfvue 201707_Nesat_Haitang/sfincs.inp
 sfvue runs --sim event01               # one model of many below a folder
 sfvue 201707_Nesat_Haitang --all       # every sfincs.inp key
 sfvue 201707_Nesat_Haitang --html
+```
+
+### ansmsh
+
+Meshes of ANSYS Fluent and of the Mechanical systems in Workbench projects. ANSYS is not
+needed, and projects are never changed.
+
+| Program | Files |
+|---|---|
+| Fluent | `.msh`, `.cas`, also `.gz` and `.h5` |
+| Mechanical | `ds.dat` in a solved project; `.cdb`, `.inp`, `.dat` with NBLOCK / EBLOCK sections |
+
+It shows node and element counts, element shapes, size, cell and face zones (Fluent) or
+bodies, supports, loads, contacts and named selections (Mechanical), and mesh quality. The
+HTML report adds pictures of the mesh, outside and cut through the middle.
+
+- Mechanical writes `ds.dat` when it solves. After remeshing, solve again, or the previous
+  mesh is shown.
+- Of the numbered saves of one run (`FFF-3-00045.cas.gz` ...) the latest is read.
+- Quality for Fluent: orthogonal quality, equiangle skewness, cell volume, face area ratio.
+  For Mechanical: element quality, skewness from face angles, volume or area, edge ratio
+  (Mechanical uses a volume-based skewness for tetrahedra, so its numbers differ).
+
+```bash
+ansmsh                                 # window on the current folder
+ansmsh project.wbpj                    # a folder, a project or one mesh
+ansmsh --info FFF.msh                  # print the details, no window
+ansmsh folder --mesh clamper --all     # print meshes with this text in their name or path, in full
+ansmsh FFF.msh --html                  # HTML report, no window
+```
+
+`ansmsh` opens a window to rotate the mesh, hide parts, cut it, colour it by quality, show
+only the worst elements and click an element to identify it. It needs
+`pip install "modelvue[ansmsh]"`. `--info`, `--all`, `--mesh`, `--json` and `--html` work
+without the window and need only numpy (`h5py` for `.h5` files).
+
+The readers can be used in scripts:
+
+```python
+from modelvue.ansmsh import read_mesh
+m = read_mesh("FFF.msh")
+q = m.metric("Orthogonal quality")     # one value per cell
 ```
 
 ## Python API

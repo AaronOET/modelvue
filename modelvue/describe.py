@@ -187,6 +187,27 @@ TOOL_DESCRIPTIONS = {
             sfvue model --all                  # every sfincs.inp key
             sfvue model --html
     """,
+    'ansmsh': """
+        View the meshes of ANSYS Fluent and Workbench (Mechanical) projects.
+
+        Opens an interactive 3D window; --info prints the details instead.
+        Reads Fluent meshes and cases (.msh, .cas, also .gz and .h5) and the
+        meshes of Mechanical systems (ds.dat of a solved project; .cdb, .inp,
+        .dat with NBLOCK / EBLOCK). Shows node and element counts, shapes,
+        size, cell and face zones or bodies, supports, loads, contacts and
+        named selections, and mesh quality; the HTML report adds pictures.
+        ANSYS is not needed.
+        Needs numpy (h5py for .h5 files); the window needs
+        pip install "modelvue[ansmsh]".
+
+        Examples:
+            ansmsh                             # window on the current folder
+            ansmsh project.wbpj
+            ansmsh FFF.msh
+            ansmsh --info FFF.msh              # print, no window
+            ansmsh folder --mesh clamper --all # print some meshes in full
+            ansmsh FFF.msh --html
+    """,
 }
 
 GENERAL = """

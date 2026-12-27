@@ -32,7 +32,6 @@ Usage
 from __future__ import annotations
 
 import argparse
-import base64
 import datetime as dt
 import hashlib
 import json
@@ -40,11 +39,10 @@ import math
 import re
 import struct
 import sys
-import zlib
 from pathlib import Path
 
 from ._common import _blk, _e, _kv, _table, _two, h1, h2, row, strip_private
-from ._report import MapFrame, g, page, read_text, svg_bars, svg_lines, text_table, write_page
+from ._report import MapFrame, g, page, png_base64, read_text, svg_bars, svg_lines, text_table, write_page
 
 # dataviz reference palette: categorical slots (fixed order) and sequential ramps
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
@@ -1117,14 +1115,6 @@ def _lut(steps, n=256):
     return out
 
 
-def _png(w, h, raw: bytes) -> str:
-    def chunk(t, d):
-        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
-    return base64.b64encode(png).decode()
-
-
 def _raster(gi, colour) -> tuple[str, int]:
     """PNG (base64) of the regular grid: colour(i) -> (r, g, b) or None for cell index i = n * mmax + m."""
     mmax, nmax = gi["mmax"], gi["nmax"]
@@ -1141,7 +1131,7 @@ def _raster(gi, colour) -> tuple[str, int]:
             col = colour(base + c * s)
             line += clear if col is None else bytes((col[0], col[1], col[2], 255))
         raw += line
-    return _png(W, H, bytes(raw)), s
+    return png_base64(W, H, bytes(raw)), s
 
 
 def _scale_fn(vals, steps, lo=None, hi=None, below=None):

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.0] - 2026-12-27
+
+### Added
+
+- `ansmsh`: meshes of ANSYS Fluent (`.msh`, `.cas`, also `.gz` / `.h5`) and Workbench Mechanical (`ds.dat`, `.cdb`, `.inp`) - counts, shapes, size, zones or bodies, supports, loads, contacts, named selections and quality; opens an interactive 3D window; `--info` prints instead, and `--html` writes a report with pictures of the mesh. Needs numpy; the window needs `pip install "modelvue[ansmsh]"`.
+- `modelvue` detects Fluent meshes, Workbench projects (`.wbpj`) and ANSYS input files; a mesh file next to another model is taken as an input of that model.
+
+---
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

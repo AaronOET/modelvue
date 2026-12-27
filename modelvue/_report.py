@@ -4,10 +4,12 @@ Standard library only. The page has the same layout as the other modelvue report
 """
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import html as _h
 import math
 import struct
+import zlib
 from pathlib import Path
 
 from ._common import _e, _ticks
@@ -231,6 +233,15 @@ def svg_bars(labels, values, unit="", colour="#1565c0", w=820, maxbars=40) -> st
                  f'<rect x="{L}" y="{y + 2}" width="{bw:.1f}" height="{bh - 5}" fill="{colour}"><title>{_e(lab)}: {g(v)} {_e(unit)}</title></rect>'
                  f'<text x="{L + bw + 5:.1f}" y="{y + 12}">{g(v)} {_e(unit)}</text>')
     return f'<svg class="plot" viewBox="0 0 {w} {h}">' + "".join(o) + "</svg>"
+
+
+def png_base64(w, h, raw: bytes) -> str:
+    """RGBA rows, each after a filter byte 0 -> PNG as base64 text."""
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    return base64.b64encode(png).decode()
 
 
 def legend(items) -> str:

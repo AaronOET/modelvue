@@ -18,6 +18,7 @@ ENGINES = {
     "f3dvue": "FLOW-3D simulation (prepin.<name>, .Flow3dProj)",
     "ofvue": "OpenFOAM case, OpenFOAM.org or OpenFOAM.com (system/controlDict, .foam)",
     "sfvue": "SFINCS model (sfincs.inp)",
+    "ansmsh": "ANSYS Fluent and Workbench meshes (.msh, .cas, .wbpj, .cdb, ds.dat) - needs numpy",
 }
 
 EPANET_OUT_MAGIC = 516114521
@@ -27,6 +28,8 @@ _SWMM_SECTIONS = {"SUBCATCHMENTS", "CONDUITS", "OUTFALLS", "RAINGAGES", "XSECTIO
                   "STORAGE", "ORIFICES", "WEIRS", "OUTLETS", "DIVIDERS", "TRANSECTS", "LID_CONTROLS"}
 _EPANET_SECTIONS = {"PIPES", "RESERVOIRS", "TANKS", "VALVES", "DEMANDS", "EMITTERS", "ENERGY", "REACTIONS", "MIXING"}
 _ONED_KEYS = ("crossdeffile", "crosslocfile", "storagenodefile", "branchfile")
+_NBLOCK = re.compile(r"^\s*nblock\s*,", re.I | re.M)      # node list of an ANSYS input file
+_FLUENT = re.compile(r"\.(msh|cas)(\.gz|\.h5)?$")
 _SKIP_DIRS = {".git", "__pycache__", "output", "dflowfmoutput"}
 
 
@@ -45,6 +48,8 @@ def _inp_kind(path: Path) -> str | None:
         return "epanetvue"
     if "JUNCTIONS" in secs:  # both have JUNCTIONS; SWMM junctions have an elevation + max depth, EPANET has demand
         return "epanetvue"
+    if not secs and _NBLOCK.search(text):
+        return "ansmsh"
     return None
 
 
@@ -101,6 +106,22 @@ def _is_ras_prj(p: Path) -> bool:
         return False
 
 
+def _starts_with(p: Path, text: bytes) -> bool:
+    try:
+        with open(p, "rb") as f:
+            return f.read(4096).lstrip().startswith(text)
+    except OSError:
+        return False
+
+
+def _is_ansys_dat(p: Path) -> bool:
+    try:
+        with open(p, "rb") as f:
+            return _NBLOCK.search(f.read(400_000).decode("latin-1")) is not None
+    except OSError:
+        return False
+
+
 def _file_kind(p: Path) -> str | None:
     name, suf = p.name.lower(), p.suffix.lower()
     if name.startswith("prepin.") and suf != ".tmp":
@@ -109,6 +130,12 @@ def _file_kind(p: Path) -> str | None:
         return "f3dvue"
     if suf in (".foam", ".openfoam") or (name in ("controldict", "controldict.gz") and p.parent.name == "system"):
         return "ofvue"
+    if suf in (".wbpj", ".cdb"):
+        return "ansmsh"
+    if _FLUENT.search(name):  # Gmsh also writes .msh, and SOBEK .cas; Fluent files start with a parenthesis
+        return "ansmsh" if suf in (".gz", ".h5") or _starts_with(p, b"(") else None
+    if suf == ".dat" and name.startswith("ds"):
+        return "ansmsh" if _is_ansys_dat(p) else None
     if suf == ".prj":
         return "rasvue" if _is_ras_prj(p) else None
     if suf == ".rasmap":
@@ -169,6 +196,8 @@ def detect(path, depth: int = 5) -> str:
     found = candidates(p, depth)
     if not found:
         raise ValueError(f"no supported model found at {p}")
+    if len(found) > 1 and "ansmsh" in found and not any(f.suffix.lower() == ".wbpj" for f in found["ansmsh"]):
+        del found["ansmsh"]  # a mesh file next to another model is an input of that model
     if len(found) > 1:
         detail = "; ".join(f"{k}: {v[0]}" + (f" (+{len(v) - 1})" if len(v) > 1 else "") for k, v in found.items())
         raise ValueError(f"{p} holds more than one kind of model ({detail}); name the engine, e.g. "

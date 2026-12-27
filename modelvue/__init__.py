@@ -14,6 +14,7 @@ Tools (each is a module and a command of the same name):
     f3dvue      FLOW-3D simulation
     ofvue       OpenFOAM case (OpenFOAM.org or OpenFOAM.com)
     sfvue       SFINCS model (netCDF4 for NetCDF-4 input / output)
+    ansmsh      ANSYS Fluent and Workbench (Mechanical) meshes (needs numpy)
 
 Every tool module offers ``build_config(path, ...)``, ``show(cfg)`` and
 ``write_html(cfg, out)``. ``load`` / ``show`` / ``report`` below pick the tool
@@ -23,7 +24,7 @@ from the path.
 import importlib
 from pathlib import Path
 
-__version__ = '0.5.0'
+__version__ = '0.6.0'
 
 __all__ = [
     'dfmvue',
@@ -37,6 +38,7 @@ __all__ = [
     'f3dvue',
     'ofvue',
     'sfvue',
+    'ansmsh',
     'describe',
     'cli',
     'detect',
@@ -59,12 +61,12 @@ from . import describe
 from . import cli
 from .detection import ENGINES, detect
 
-# flovue needs flopy, so it is imported on first use: `modelvue.flovue` or `from modelvue import flovue`
+# flovue needs flopy and ansmsh needs numpy, so they are imported on first use: `modelvue.flovue` or `from modelvue import flovue`
 
 
 def __getattr__(name):
-    if name == 'flovue':
-        return importlib.import_module('.flovue', __name__)
+    if name in ('flovue', 'ansmsh'):
+        return importlib.import_module(f'.{name}', __name__)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -79,7 +81,7 @@ def load(path, tool=None, **kwargs):
     """Read a model and return its configuration dict.
 
     ``tool`` is detected from ``path`` when not given. Extra keyword arguments go to
-    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue/ofvue/sfvue,
+    the tool's ``build_config`` (e.g. ``only=`` for dfmvue/dfmvue23/flovue/rasvue/hmsvue/f3dvue/ofvue/sfvue/ansmsh,
     ``rpt=``/``out=`` for epanetvue/swmmvue, ``params_name=``/``only_case=`` for xbvue).
     """
     tool = tool or detect(path)
